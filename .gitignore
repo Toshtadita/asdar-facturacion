@@ -1,0 +1,18 @@
+# Entorno virtual (se puede volver a crear, no se sube)
+.venv/
+
+# Archivos temporales de Python
+__pycache__/
+*.pyc
+
+# Configuración con contraseñas (NUNCA se sube a GitHub)
+.env
+
+# Instaladores y ejecutables generados
+build/
+dist/
+*.exe
+
+# Archivos del sistema
+.vscode/
+Thumbs.db
