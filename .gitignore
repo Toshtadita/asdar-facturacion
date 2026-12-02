@@ -4,9 +4,13 @@
 # Archivos temporales de Python
 __pycache__/
 *.pyc
+.pytest_cache/
 
 # Configuración con contraseñas (NUNCA se sube a GitHub)
 .env
+
+# Fotos de medidores, respaldos y logo (datos reales del acueducto)
+datos/
 
 # Instaladores y ejecutables generados
 build/
@@ -16,3 +20,4 @@ dist/
 # Archivos del sistema
 .vscode/
 Thumbs.db
+*.log

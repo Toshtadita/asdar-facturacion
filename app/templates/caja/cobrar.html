@@ -1,0 +1,75 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Cobrar · {{ p.codigo }}{% endblock %}
+{% block contenido %}
+<h1>{{ p.nombre }}</h1>
+<p class="sub">Predio {{ p.codigo }} · {{ p.direccion }} · Documento {{ p.numero_documento }}</p>
+<div class="grid g2">
+  <div class="tarjeta">
+    <h3>Facturas pendientes (el pago se aplica a la más antigua primero)</h3>
+    <table><thead><tr><th>Factura</th><th>Vence</th><th class="num">Valor</th><th class="num">Saldo</th></tr></thead><tbody>
+    {% for f in pendientes %}
+      <tr><td><a href="{{ url_for('facturacion.ver', factura_id=f.id) }}">{{ f.numero }}</a></td>
+        <td class="{{ 'rojo-t' if f.fecha_vencimiento < hoy }}">{{ f.fecha_vencimiento|fecha }}</td>
+        <td class="num">{{ f.total_periodo|pesos }}</td><td class="num">{{ f.saldo|pesos }}</td></tr>
+    {% else %}<tr><td colspan="4" class="vacio">¡Está a paz y salvo!</td></tr>{% endfor %}
+    </tbody><tfoot><tr><td colspan="3">Deuda total</td><td class="num">{{ deuda|pesos }}</td></tr></tfoot></table>
+    {% if a_favor > 0 %}<p class="verde-t">Saldo a favor: {{ a_favor|pesos }}</p>{% endif %}
+    {% if acuerdo %}<div class="msg aviso" style="margin-top:12px">Acuerdo de pago vigente: {{ acuerdo.numero_cuotas }} cuotas de <b>{{ acuerdo.valor_cuota|pesos }}</b>.</div>{% endif %}
+  </div>
+  <form class="tarjeta" method="post" id="form-pago" data-deuda="{{ deuda|int }}">
+    {{ csrf() }}
+    <h3>Registrar pago</h3>
+    <div class="campo"><label>Valor recibido</label><input name="valor" id="valor" inputmode="numeric" required autofocus style="font-size:1.4rem;font-weight:700"
+      value="{{ (acuerdo.valor_cuota|int) if acuerdo else (deuda|int if deuda > 0 else '') }}">
+      <div class="en-linea" style="margin-top:6px">
+        {% if deuda > 0 %}<button type="button" class="btn sec peq" data-llenar="#valor" data-valor="{{ deuda|int }}">Todo ({{ deuda|pesos }})</button>{% endif %}
+        {% if pendientes %}<button type="button" class="btn sec peq" data-llenar="#valor" data-valor="{{ pendientes[0].saldo|int }}">La más antigua</button>{% endif %}
+        {% if deuda > 0 %}<button type="button" class="btn sec peq" data-llenar="#valor" data-valor="{{ (deuda / 2)|round(0, 'ceil')|int }}">50 %</button>{% endif %}
+      </div></div>
+    <div class="fila">
+      <div class="campo"><label>Fecha</label><input type="date" name="fecha" value="{{ hoy.isoformat() }}"></div>
+      <div class="campo"><label>Medio</label><select name="medio">{% for k, v in medios.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="campo"><label>Referencia / comprobante</label><input name="referencia" placeholder="Obligatorio en consignaciones y transferencias (número del comprobante)"></div>
+    <div class="campo"><label>Observación</label><input name="observacion"></div>
+    <div id="tipo-pago" class="msg" hidden></div>
+    <button class="btn verde grande" id="b-registrar">Registrar pago e imprimir recibo</button>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ csp_nonce() }}">
+  // Dice si lo que se va a registrar es un abono, un pago total o un pago anticipado
+  (function () {
+    const form = document.getElementById('form-pago'), campo = document.getElementById('valor');
+    const caja = document.getElementById('tipo-pago'), boton = document.getElementById('b-registrar');
+    const deuda = Number(form.dataset.deuda || 0);
+    const pesos = (n) => '$ ' + Math.round(n).toLocaleString('es-CO');
+    const valor = () => Number(String(campo.value).replace(/[^0-9]/g, '')) || 0;
+    function pintar() {
+      const v = valor();
+      if (!v) { caja.hidden = true; boton.textContent = 'Registrar pago e imprimir recibo'; return; }
+      caja.hidden = false;
+      if (deuda <= 0) {
+        caja.className = 'msg ok'; caja.innerHTML = '<b>Pago anticipado:</b> no debe nada; quedará como saldo a favor.';
+        boton.textContent = 'Registrar pago anticipado';
+      } else if (v < deuda) {
+        caja.className = 'msg aviso'; caja.innerHTML = '<b>Esto es un ABONO:</b> quedará debiendo ' + pesos(deuda - v) + '.';
+        boton.textContent = 'Registrar abono e imprimir recibo';
+      } else {
+        caja.className = 'msg ok';
+        caja.innerHTML = '<b>Pago total:</b> queda a paz y salvo' + (v > deuda ? ' y con ' + pesos(v - deuda) + ' de saldo a favor.' : '.');
+        boton.textContent = 'Registrar pago total e imprimir recibo';
+      }
+    }
+    campo.addEventListener('input', pintar);
+    document.querySelectorAll('[data-llenar="#valor"]').forEach((b) => b.addEventListener('click', () => setTimeout(pintar, 0)));
+    form.addEventListener('submit', (e) => {
+      const v = valor();
+      if (deuda > 0 && v > 0 && v < deuda && !confirm('Esto es un ABONO: quedará debiendo ' + pesos(deuda - v) + '. ¿Registrar el abono?')) e.preventDefault();
+    });
+    pintar();
+  })();
+</script>
+{% endblock %}

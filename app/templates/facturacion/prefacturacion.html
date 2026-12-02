@@ -1,0 +1,97 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Pre-facturación {{ pe.periodo }}{% endblock %}
+{% block contenido %}
+<div class="barra">
+  <div><h1>Pre-facturación · {{ pe.periodo|periodo }}</h1>
+    <p class="sub">Así quedarían las facturas si se liquidara hoy. Nada de esto se ha guardado: revise las alertas, corrija lo que haga falta en Lecturas y marque cada una como revisada.</p></div>
+  <div class="acciones">
+    <a class="btn sec" href="{{ url_for('.prefacturacion_pdf', periodo_id=pe.id, alertas=1) }}" target="_blank">PDF de las que tienen alerta</a>
+    <a class="btn sec" href="{{ url_for('.prefacturacion_pdf', periodo_id=pe.id) }}" target="_blank">PDF de todas</a>
+  </div>
+</div>
+
+{% if conf %}
+  <div class="msg ok" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+    <span><b>Pre-facturación confirmada</b> por {{ conf.confirmado_por_nombre }} el {{ conf.confirmado_en.strftime('%d/%m/%Y a las %H:%M') }}:
+      {{ conf.facturas }} facturas por {{ conf.valor_total|pesos }}. Ya se puede generar la factura del mes.</span>
+    <span style="display:flex;gap:8px">
+      <form method="post" action="{{ url_for('.confirmar_prefacturacion', periodo_id=pe.id) }}">{{ csrf() }}<input type="hidden" name="deshacer" value="1"><button class="btn sec peq">Quitar confirmación</button></form>
+      <a class="btn verde peq" href="{{ url_for('.liquidar', periodo_id=pe.id) }}">Generar las facturas</a>
+    </span>
+  </div>
+{% elif motivos %}
+  <div class="msg aviso"><b>Todavía no se puede confirmar ni generar las facturas del mes:</b>
+    <ul style="margin:6px 0 0">{% for m in motivos %}<li>{{ m }}</li>{% endfor %}</ul></div>
+{% else %}
+  <div class="msg ok" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+    <span><b>Todo está revisado.</b> Confirme la pre-facturación para poder generar las facturas del mes.</span>
+    <form method="post" action="{{ url_for('.confirmar_prefacturacion', periodo_id=pe.id) }}" data-confirmar="Se confirmarán {{ res.n }} facturas por {{ res.valor|pesos }}. ¿Todo está bien?">{{ csrf() }}
+      <button class="btn verde">Confirmar pre-facturación</button></form>
+  </div>
+{% endif %}
+
+<div class="cifras">
+  <div class="kpi"><div class="t">Facturas que saldrían</div><div class="v">{{ res.n|numero }}</div><div class="n">{{ res.m3|numero }} m³ en total</div></div>
+  <div class="kpi"><div class="t">Valor del mes</div><div class="v">{{ res.valor|pesos }}</div><div class="n">Sin contar saldos anteriores</div></div>
+  <div class="kpi {{ 'alerta' if res.rojas }}"><div class="t">Para revisar</div><div class="v">{{ res.rojas }}</div><div class="n">{{ res.sin_revisar }} sin revisar todavía</div></div>
+  <div class="kpi"><div class="t">Avisos</div><div class="v">{{ res.ambar }}</div><div class="n">Para tener en cuenta</div></div>
+</div>
+
+<div class="en-linea" style="justify-content:space-between;margin-bottom:8px">
+  <div class="pestanas">
+    {% for clave, nombre in [('sin_revisar','Sin revisar'),('alertas','Con alerta'),('revisadas','Revisadas'),('todas','Todas')] %}
+      <a href="?ver={{ clave }}{% if ruta %}&ruta={{ ruta }}{% endif %}" class="{{ 'activo' if ver == clave }}">{{ nombre }}</a>
+    {% endfor %}
+  </div>
+  <div class="pestanas">
+    <a href="?ver={{ ver }}" class="{{ 'activo' if not ruta }}">Todos los sectores</a>
+    {% for r in rutas %}<a href="?ver={{ ver }}&ruta={{ r.id }}" class="{{ 'activo' if ruta == r.id }}">{{ r.nombre }}</a>{% endfor %}
+  </div>
+</div>
+
+<div class="tarjeta tabla-cont">
+<table>
+  <thead><tr><th>Predio</th><th class="num">Lecturas</th><th class="num">Consumo anterior</th><th class="num">Consumo actual</th><th class="num">Promedio</th><th class="num">Valor del mes</th><th class="num">Total a pagar</th><th>Qué revisar</th><th>Revisión</th></tr></thead>
+  <tbody>
+  {% for f in lista %}
+    <tr>
+      <td><a href="{{ url_for('suscriptores.ver_predio', predio_id=f.predio_id) }}"><b>{{ f.codigo }}</b></a> {{ f.suscriptor_nombre }}
+        <div class="suave" style="font-size:.8rem">{{ f.ruta_nombre }} · {{ f.direccion }}</div></td>
+      <td class="num" style="font-size:.88rem">{{ f.lectura_ant|numero }} → {{ f.lectura_act|numero if f.lectura_act is not none else '—' }}</td>
+      <td class="num">{{ (f.consumo_anterior|string + ' m³') if f.consumo_anterior is not none else '—' }}</td>
+      <td class="num {{ 'rojo-t' if f.promedio_m3 and f.consumo_m3 > 2 * f.promedio_m3 }}"><b>{{ f.consumo_m3 }} m³</b><div class="suave" style="font-size:.78rem;font-weight:400">{{ {'medido':'Medido','promedio':'Por promedio','ajustado':'Ajustado'}[f.metodo_consumo] }}</div></td>
+      <td class="num">{{ (f.promedio_m3|string + ' m³') if f.promedio_m3 else '—' }}</td>
+      <td class="num"><span class="{{ 'rojo-t' if f.valor_alto }}">{{ f.total_periodo|pesos }}</span>{% if f.promedio_valor %}<div class="suave" style="font-size:.78rem">Normal {{ f.promedio_valor|pesos }}</div>{% endif %}</td>
+      <td class="num"><b>{{ f.total_a_pagar|pesos }}</b>{% if f.saldo_anterior > 0 %}<div class="suave" style="font-size:.78rem">Debe {{ f.saldo_anterior|pesos }}</div>{% endif %}</td>
+      <td>
+        {% for nivel, texto in f.alertas %}<div style="margin:2px 0"><span class="etq {{ {'rojo':'rojo','ambar':'ambar','info':'azul'}[nivel] }}" style="white-space:normal">{{ texto }}</span></div>{% else %}<span class="etq verde">Todo normal</span>{% endfor %}
+        <div style="margin-top:4px;display:flex;gap:10px;font-size:.85rem">
+          <a href="{{ url_for('.prefacturacion_pdf', periodo_id=pe.id, predio=f.predio_id) }}" target="_blank">Ver pre-factura</a>
+          <a href="{{ url_for('lecturas.periodo', periodo_id=pe.id, ver='todas', ruta=f.ruta_id) }}#l{{ f.lectura_id }}">Ir a la lectura</a>
+        </div>
+      </td>
+      <td style="min-width:220px">
+        {% if f.revision %}
+          <span class="etq verde">Revisada</span>
+          <div class="suave" style="font-size:.8rem">{{ f.revision.revisor.split(' ')[0] }} · {{ f.revision.revisado_en.strftime('%d/%m %H:%M') }}</div>
+          {% if f.revision.nota %}<div style="font-size:.85rem">“{{ f.revision.nota }}”</div>{% endif %}
+          <form method="post" action="{{ url_for('.revisar_prefactura', periodo_id=pe.id) }}" style="margin-top:4px">{{ csrf() }}
+            <input type="hidden" name="predio_id" value="{{ f.predio_id }}"><input type="hidden" name="quitar" value="1">
+            <button class="btn rojo peq">Quitar marca</button></form>
+        {% elif f.nivel != 'ok' %}
+          <form method="post" action="{{ url_for('.revisar_prefactura', periodo_id=pe.id) }}" class="en-linea" style="flex-wrap:nowrap">{{ csrf() }}
+            <input type="hidden" name="predio_id" value="{{ f.predio_id }}">
+            <input name="nota" placeholder="Qué se encontró (opcional)" maxlength="300" style="min-width:140px">
+            <button class="btn peq">Revisada</button>
+          </form>
+        {% else %}<span class="suave">No necesita</span>{% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="9" class="vacio">{{ 'No hay pre-facturas pendientes de revisar.' if ver == 'sin_revisar' else 'No hay pre-facturas en esta vista.' }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

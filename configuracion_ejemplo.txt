@@ -1,0 +1,22 @@
+# Copie este archivo como .env y llene los datos. El .env NUNCA se sube a GitHub.
+
+# Base de datos (en tu PC: MySQL 8 en el puerto 3306; en la oficina: MariaDB)
+DB_HOST=localhost
+DB_PORT=3306
+DB_USUARIO=asdar_app
+DB_CLAVE=escriba_aqui_la_clave_de_asdar_app
+DB_NOMBRE=asdar_facturacion
+
+# Clave secreta para las sesiones (instalar.bat la genera sola)
+SECRET_KEY=
+
+# Puerto del programa
+PUERTO=8000
+
+# --- Seguridad ---
+# Desde qué direcciones se puede usar el programa: 0.0.0.0 = toda la red de la oficina; 127.0.0.1 = solo este PC
+ESCUCHAR_EN=0.0.0.0
+# Dominios públicos (Cloudflare Tunnel): por ellos solo funcionan la app de lecturas, la API y el portal
+HOSTS_PUBLICOS=lecturas.acueducto-asdar.com,app.acueducto-asdar.com
+# 1 = la cookie de sesión solo viaja por HTTPS (actívelo si todos entran por https)
+COOKIES_SOLO_HTTPS=0

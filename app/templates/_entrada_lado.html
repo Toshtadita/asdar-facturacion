@@ -1,0 +1,11 @@
+{# Panel izquierdo de las pantallas de entrada: logo, título y ondas del membrete #}
+<div class="lado">
+  <img class="logo" src="{{ url_for('static', filename='marca/logo.png') }}" alt="Logo de ASDAR">
+  <h1>{{ titulo_lado }}</h1>
+  <p>{{ texto_lado }}</p>
+  <svg class="ondas-fondo" viewBox="0 0 1000 130" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 70C180 30 330 110 520 80S840 30 1000 60V130H0Z" fill="#1c4587"/>
+    <path d="M0 92C200 60 360 128 560 100S860 66 1000 86V130H0Z" fill="#a4c2f4" opacity=".9"/>
+    <path d="M0 112C220 88 380 136 600 116S880 96 1000 108V130H0Z" fill="#6aa84f"/>
+  </svg>
+</div>

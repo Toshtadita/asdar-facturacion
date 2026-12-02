@@ -1,0 +1,24 @@
+{% from 'macros.html' import csrf %}
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Entrar · ASDAR Facturación</title>
+<script nonce="{{ csp_nonce() }}">try { if (localStorage.getItem('asdar-tema') === 'oscuro') document.documentElement.dataset.tema = 'oscuro'; } catch (e) {}</script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='marca/simbolo_64.png') }}"></head>
+<body><div class="entrada">
+  {% set titulo_lado = 'Asociación de Suscriptores de Acueducto La Rápida' %}
+  {% set texto_lado = 'Lecturas, facturación, caja y cartera del acueducto en un solo lugar. Caldas, Antioquia.' %}
+  {% include '_entrada_lado.html' %}
+  <div class="formulario">
+    <h2>Entrar al sistema</h2>
+    <p class="sub">Use el usuario que le asignó el administrador.</p>
+    {% for cat, m in get_flashed_messages(with_categories=true) %}<div class="msg {{ cat }}">{{ m }}</div>{% endfor %}
+    <form method="post">
+      {{ csrf() }}
+      <div class="campo"><label for="usuario">Usuario</label><input id="usuario" name="usuario" autocomplete="username" autofocus required></div>
+      <div class="campo"><label for="clave">Contraseña</label><input id="clave" name="clave" type="password" autocomplete="current-password" required></div>
+      <button class="btn grande ancho">Entrar</button>
+    </form>
+    <p class="pie-form">¿Olvidó su contraseña? Pídale al administrador que la restablezca desde Configuración.</p>
+  </div>
+</div></body></html>

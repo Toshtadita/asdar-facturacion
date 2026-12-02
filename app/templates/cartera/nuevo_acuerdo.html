@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Nuevo acuerdo de pago{% endblock %}
+{% block contenido %}
+<h1>Acuerdo de pago</h1>
+<p class="sub">{{ p.nombre }} · Predio {{ p.codigo }} · {{ p.direccion }}</p>
+<form method="post" class="tarjeta" style="max-width:560px">
+  {{ csrf() }}
+  <div class="kpi alerta" style="margin-bottom:14px"><div class="t">Deuda actual</div><div class="v">{{ deuda|pesos }}</div></div>
+  <div class="fila">
+    <div class="campo"><label>Fecha</label><input type="date" name="fecha" value="{{ hoy.isoformat() }}"></div>
+    <div class="campo"><label>Número de cuotas</label><input type="number" name="numero_cuotas" id="cuotas" min="1" max="36" value="6" required></div>
+  </div>
+  <p>Valor de cada cuota (además de la factura de cada mes): <b id="cuota"></b></p>
+  <div class="campo"><label>Observación</label><input name="observacion" placeholder="Ej. paga los 5 de cada mes"></div>
+  <button class="btn grande">Registrar acuerdo</button>
+</form>
+{% endblock %}
+{% block scripts %}<script nonce="{{ csp_nonce() }}">
+  const deuda = {{ deuda|int }}, ec = document.getElementById('cuotas'), sal = document.getElementById('cuota');
+  const fmt = n => '$ ' + Math.round(n).toLocaleString('es-CO');
+  const act = () => sal.textContent = fmt(deuda / Math.max(1, ec.value || 1));
+  ec.addEventListener('input', act); act();
+</script>{% endblock %}

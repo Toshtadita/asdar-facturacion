@@ -1,0 +1,168 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf, campos_financiar_medidor with context %}
+{% block titulo %}Predio {{ p.codigo }}{% endblock %}
+{% block contenido %}
+<div class="barra">
+  <div>
+    <h1>{{ p.nombre }}</h1>
+    <p class="sub">Predio <b>{{ p.codigo }}</b> · {{ p.direccion }} · Ruta {{ p.ruta }} #{{ p.orden_ruta }} · {{ p.clase }}
+      {% if p.estado != 'activo' %}<span class="etq ambar">{{ p.estado|capitalize }}</span>{% endif %}</p>
+  </div>
+  <div class="acciones">
+    <a class="btn" href="{{ url_for('caja.cobrar', predio_id=p.id) }}">$ Registrar pago</a>
+    <a class="btn sec" href="{{ url_for('.editar_predio', predio_id=p.id) }}">Editar</a>
+    {% if deuda > 0 %}<a class="btn sec" href="{{ url_for('cartera.nuevo_acuerdo', predio_id=p.id) }}">Acuerdo de pago</a>{% endif %}
+  </div>
+</div>
+
+<div class="grid g4">
+  <div class="kpi {{ 'alerta' if deuda > 0 else 'bien' }}"><div class="t">Deuda</div><div class="v">{{ deuda|pesos }}</div></div>
+  <div class="kpi"><div class="t">Saldo a favor</div><div class="v">{{ a_favor|pesos }}</div></div>
+  <div class="kpi"><div class="t">Documento</div><div class="v" style="font-size:1.1rem">{{ p.tipo_documento }} {{ p.numero_documento }}</div><div class="n">{{ p.telefono or 'Sin teléfono' }}</div></div>
+  <div class="kpi"><div class="t">Otros predios del suscriptor</div><div class="v" style="font-size:1.1rem">{% for o in otros %}<a href="{{ url_for('.ver_predio', predio_id=o.id) }}">{{ o.codigo }}</a>{{ ', ' if not loop.last }}{% else %}Ninguno{% endfor %}</div></div>
+</div>
+
+{% if consumos %}
+{% set maxc = grafica.max %}{% set promedio = grafica.promedio %}
+<div class="tarjeta" style="margin-top:18px">
+  <div class="barra" style="margin-bottom:8px;align-items:center"><h3 style="margin:0">Consumo de los últimos meses</h3>
+    <div class="leyenda"><span><i style="background:var(--agua)"></i>Consumo (m³)</span><span><i style="background:var(--oxido)"></i>Con alerta</span><span>Promedio facturado: <b>{{ promedio }} m³</b></span></div></div>
+  {% set n = consumos|length %}{% set ancho = 900 %}{% set alto = 150 %}{% set paso = ancho / ([n, 6]|max) %}{% set bw = [paso * 0.5, 40]|min %}
+  <svg class="grafica" viewBox="0 0 {{ ancho }} {{ alto + 30 }}" role="img" aria-label="Consumo mensual del predio">
+    <line class="eje" x1="0" x2="{{ ancho }}" y1="{{ alto }}" y2="{{ alto }}"/>
+    {% set yp = alto - promedio / maxc * (alto - 22) %}
+    <line x1="0" x2="{{ ancho }}" y1="{{ yp }}" y2="{{ yp }}" stroke="#002058" stroke-dasharray="4 4" opacity=".45"/>
+    {% for c in consumos %}
+      {% set v = c.v %}{% set h = v / maxc * (alto - 22) %}{% set cx = paso * loop.index0 + paso / 2 %}
+      <rect x="{{ cx - bw / 2 }}" y="{{ alto - h }}" width="{{ bw }}" height="{{ h }}" rx="4" fill="{{ '#b5471b' if c.alerta else '#00a0e0' }}" opacity="{{ '.55' if c.estado == 'pendiente' else '1' }}"><title>{{ c.periodo|periodo }}: {{ v }} m³{{ ' · ' ~ c.alerta if c.alerta }}</title></rect>
+      <text class="valor" x="{{ cx }}" y="{{ alto - h - 5 }}" text-anchor="middle">{{ v if c.estado != 'pendiente' else '—' }}{{ ' (sin aprobar)' if c.estado == 'registrada' }}</text>
+      <text x="{{ cx }}" y="{{ alto + 20 }}" text-anchor="middle">{{ (c.periodo|periodo)[:3] }} {{ c.periodo[2:4] }}</text>
+    {% endfor %}
+  </svg>
+  {% set con_foto = consumos|selectattr('foto')|list %}
+  {% if con_foto %}
+  <h3 style="margin-top:16px">Fotos del medidor</h3>
+  <div class="fotos">
+    {% for c in con_foto|reverse %}
+    <figure><a href="{{ url_for('lecturas.foto', lectura_id=c.id) }}" target="_blank"><img src="{{ url_for('lecturas.foto', lectura_id=c.id) }}" alt="Foto del medidor {{ c.periodo|periodo }}" loading="lazy"></a>
+      <figcaption>{{ c.periodo|periodo }}{% if c.tomada_en %} · {{ c.tomada_en|fecha }}{% endif %}</figcaption></figure>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+
+<div class="grid g2" style="margin-top:16px">
+  <div class="tarjeta">
+    <h3>Facturas</h3>
+    <table><thead><tr><th>N.°</th><th>Periodo</th><th class="num">m³</th><th class="num">Valor</th><th class="num">Saldo</th></tr></thead><tbody>
+    {% for f in facturas %}
+      <tr><td><a href="{{ url_for('facturacion.ver', factura_id=f.id) }}">{{ f.numero }}</a>{% if f.estado == 'anulada' %} <span class="etq rojo">Anulada</span>{% endif %}</td>
+        <td>{{ f.periodo|periodo }}</td><td class="num">{{ f.consumo_m3 }}{% if f.metodo_consumo != 'medido' %}<span class="suave">*</span>{% endif %}</td>
+        <td class="num">{{ f.total_periodo|pesos }}</td><td class="num {{ 'rojo-t' if f.saldo > 0 }}">{{ f.saldo|pesos }}</td></tr>
+    {% else %}<tr><td colspan="5" class="vacio">Sin facturas todavía.</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+  <div class="tarjeta">
+    <h3>Pagos</h3>
+    <table><thead><tr><th>Recibo</th><th>Fecha</th><th>Medio</th><th class="num">Valor</th></tr></thead><tbody>
+    {% for pg in pagos %}
+      <tr><td><a href="{{ url_for('caja.recibo', pago_id=pg.id) }}">{{ pg.numero_recibo }}</a>{% if pg.estado == 'anulado' %} <span class="etq rojo">Anulado</span>{% endif %}</td>
+        <td>{{ pg.fecha|fecha }}</td><td>{{ pg.medio|replace('_', ' ') }}</td><td class="num">{{ pg.valor|pesos }}</td></tr>
+    {% else %}<tr><td colspan="4" class="vacio">Sin pagos.</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+</div>
+
+<div class="grid g2">
+  <div class="tarjeta">
+    <h3>Medidores (historial)</h3>
+    <table><thead><tr><th>Serie</th><th>Marca</th><th>Instalado</th><th>Retirado</th><th class="num">Lect. inicial</th></tr></thead><tbody>
+    {% for m in medidores %}
+      <tr><td><b>{{ m.numero_serie }}</b> {% if not m.fecha_retiro %}<span class="etq verde">Activo</span>{% endif %}</td><td>{{ m.marca or '' }}</td>
+        <td>{{ m.fecha_instalacion|fecha }}</td><td>{{ m.fecha_retiro|fecha }}{% if m.motivo_retiro %}<div class="suave" style="font-size:.78rem">{{ m.motivo_retiro }}</div>{% endif %}</td><td class="num">{{ m.lectura_inicial }}</td></tr>
+    {% else %}<tr><td colspan="5" class="vacio">Sin medidor.</td></tr>{% endfor %}
+    </tbody></table>
+    <details style="margin-top:12px"><summary>Cambiar / instalar medidor</summary>
+      <form method="post" action="{{ url_for('.cambiar_medidor', predio_id=p.id) }}" style="margin-top:10px" data-confirmar="El medidor actual quedará retirado. ¿Continuar?">
+        {{ csrf() }}
+        <div class="fila">
+          <div class="campo"><label>Serie nueva</label><input name="numero_serie" required></div>
+          <div class="campo"><label>Marca</label><input name="marca"></div>
+          <div class="campo"><label>Lectura inicial</label><input name="lectura_inicial" type="number" min="0" value="0"></div>
+          <div class="campo"><label>Fecha</label><input name="fecha" type="date" value="{{ hoy.isoformat() }}"></div>
+          <div class="campo"><label>Motivo del cambio</label><input name="motivo" placeholder="Medidor dañado"></div>
+        </div>
+        {{ campos_financiar_medidor() }}
+        <button class="btn">Instalar medidor</button>
+      </form>
+    </details>
+  </div>
+  <div class="tarjeta">
+    <h3>Cartera</h3>
+    {% for a in acuerdos %}<p>Acuerdo del {{ a.fecha|fecha }}: {{ a.numero_cuotas }} cuotas de {{ a.valor_cuota|pesos }} <span class="etq {{ 'verde' if a.estado == 'cumplido' else 'azul' if a.estado == 'vigente' else '' }}">{{ a.estado }}</span></p>{% endfor %}
+    {% for av in avisos %}<p>Carta del {{ av.fecha|fecha }} ({{ av.facturas_vencidas }} facturas, {{ av.deuda|pesos }}) <span class="etq">{{ av.estado }}</span></p>{% endfor %}
+    {% for n in novedades %}<p>{{ n.tipo|capitalize }} el {{ n.fecha|fecha }} · deuda {{ n.deuda|pesos }}</p>{% endfor %}
+    {% if not acuerdos and not avisos and not novedades %}<p class="suave">Sin acuerdos ni cartas.</p>{% endif %}
+
+    <h3 style="margin-top:16px">Cargos para la próxima factura</h3>
+    {% for c in cargos %}
+      <form method="post" action="{{ url_for('.eliminar_cargo', cargo_id=c.id) }}" class="en-linea" style="justify-content:space-between">{{ csrf() }}
+        <span>{{ c.descripcion }} · <b>{{ c.valor|pesos }}</b></span><button class="btn rojo peq">Quitar</button></form>
+    {% else %}<p class="suave">Ninguno.</p>{% endfor %}
+    <details><summary>Agregar cargo (materiales, otros valores…)</summary>
+      <form method="post" action="{{ url_for('.agregar_cargo', predio_id=p.id) }}" class="en-linea" style="margin-top:10px">{{ csrf() }}
+        <div class="campo" style="flex:2"><label>Descripción</label><input name="descripcion" required></div>
+        <div class="campo" style="flex:1"><label>Valor</label><input name="valor" inputmode="numeric" required></div>
+        <button class="btn">Agregar</button>
+      </form>
+    </details>
+
+    {% if P.suspension_habilitada == '1' and g.usuario.rol == 'admin' %}
+      <h3 style="margin-top:16px">Servicio</h3>
+      {% if p.estado == 'activo' %}
+        <form method="post" action="{{ url_for('cartera.suspender', predio_id=p.id) }}" data-confirmar="¿Registrar la suspensión del servicio?">{{ csrf() }}<button class="btn rojo">Registrar suspensión</button></form>
+      {% elif p.estado == 'suspendido' %}
+        <form method="post" action="{{ url_for('cartera.reconectar', predio_id=p.id) }}" class="en-linea">{{ csrf() }}
+          <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" name="cobrar" value="1" checked> Cobrar reconexión ({{ P.valor_reconexion|int|pesos }})</label>
+          <button class="btn verde">Registrar reconexión</button></form>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+<div class="tarjeta" id="cuotas" style="margin-top:18px">
+  <div class="barra" style="margin-bottom:8px;align-items:center"><h3 style="margin:0">Cobros en cuotas</h3>
+    <span class="suave">Cada mes sale una cuota en la factura, junto con el agua</span></div>
+  {% if financiaciones %}
+  <div class="tabla-cont"><table><thead><tr><th>Concepto</th><th class="num">Valor</th><th>Plazo</th><th>Avance</th><th class="num">Falta por facturar</th><th>Estado</th><th></th></tr></thead><tbody>
+  {% for fi in financiaciones %}
+    <tr><td><b>{{ fi.descripcion }}</b>{% if fi.numero_serie %}<div class="suave" style="font-size:.8rem">Medidor {{ fi.numero_serie }}</div>{% endif %}
+          <div class="suave" style="font-size:.8rem">Desde {{ fi.fecha_inicio|fecha }}</div></td>
+      <td class="num">{{ fi.valor_total|pesos }}</td>
+      <td>{{ fi.numero_cuotas }} cuotas de {{ fi.valor_cuota|pesos if fi.valor_cuota else '—' }}</td>
+      <td style="min-width:150px">{% set pct = (100 * fi.facturadas / fi.numero_cuotas)|round|int %}
+        <div style="height:8px;background:#e6eef4;border-radius:99px;overflow:hidden"><div style="height:100%;width:{{ pct }}%;background:var(--agua)"></div></div>
+        <span class="suave" style="font-size:.8rem">{{ fi.facturadas }} de {{ fi.numero_cuotas }} facturadas</span></td>
+      <td class="num">{{ fi.por_facturar|pesos }}</td>
+      <td><span class="etq {{ {'vigente':'azul','terminada':'verde','anulada':''}[fi.estado] }}">{{ {'vigente':'Vigente','terminada':'Terminada','anulada':'Anulada'}[fi.estado] }}</span></td>
+      <td>{% if fi.estado == 'vigente' and g.usuario.rol == 'admin' %}
+        <details><summary style="font-size:.85rem">Anular</summary>
+          <form method="post" action="{{ url_for('.anular_cobro', financiacion_id=fi.id) }}" class="en-linea" style="margin-top:6px" data-confirmar="Se anularán las cuotas que faltan por facturar. ¿Continuar?">{{ csrf() }}
+            <input name="motivo" placeholder="Motivo" required minlength="5" style="width:160px"><button class="btn rojo peq">Anular</button></form>
+        </details>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="suave">Este predio no tiene cobros en cuotas.</p>{% endif %}
+  {% if g.usuario.rol in ('admin', 'facturacion') %}
+  <details style="margin-top:12px"><summary>Cobrar el medidor actual en cuotas</summary>
+    <form method="post" action="{{ url_for('.financiar', predio_id=p.id) }}" style="margin-top:10px">{{ csrf() }}
+      {{ campos_financiar_medidor() }}
+      <div class="fila"><div class="campo"><label>Primera cuota en la factura desde</label><input type="date" name="fecha_inicio" value="{{ hoy.isoformat() }}"></div></div>
+      <button class="btn">Crear cobro en cuotas</button>
+    </form>
+  </details>
+  {% endif %}
+</div>
+{% endblock %}

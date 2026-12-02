@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Planilla de lectura {{ pe.periodo }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+<style>body{background:#fff;padding:20px} td,th{border:1px solid #999;padding:6px} .ruta{page-break-after:always}</style></head>
+<body>
+<button class="btn no-imprimir" id="imprimir">Imprimir</button>
+<script nonce="{{ csp_nonce() }}">document.getElementById("imprimir").addEventListener("click", () => print());</script>
+{% for ruta, filas in rutas.items() %}
+<div class="ruta">
+  <h2>Planilla de lectura · Ruta {{ ruta }} · {{ pe.periodo|periodo }}</h2>
+  <p>Lector: ______________________ &nbsp; Fecha: ____________</p>
+  <table>
+    <thead><tr><th>#</th><th>Código</th><th>Suscriptor</th><th>Dirección</th><th>Medidor</th><th>Anterior</th><th style="width:110px">Lectura actual</th><th style="width:150px">Novedad</th></tr></thead>
+    <tbody>{% for f in filas %}<tr><td>{{ f.orden_ruta }}</td><td>{{ f.codigo }}</td><td>{{ f.nombre }}</td><td>{{ f.direccion }}</td><td>{{ f.numero_serie }}</td><td>{{ f.lectura_anterior }}</td><td></td><td></td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endfor %}
+</body></html>

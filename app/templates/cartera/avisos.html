@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Cartas de cobro{% endblock %}
+{% block contenido %}
+<div class="barra">
+  <div><h1>Cartas de cobro</h1>
+    <p class="sub">Se generan solas para quien tiene {{ P.meses_para_aviso }} o más facturas vencidas, <b>sin</b> acuerdo de pago vigente y sin carta en los últimos 30 días.</p></div>
+  <div class="acciones">
+    {% if g.usuario.rol in ('admin','facturacion') %}
+    <form method="post" action="{{ url_for('.generar') }}">{{ csrf() }}
+      <button class="btn" {{ 'disabled' if not candidatos }}>Generar cartas ({{ candidatos|length }})</button></form>
+    {% endif %}
+    <a class="btn sec" href="{{ url_for('.avisos_pdf') }}" target="_blank">Imprimir cartas generadas</a>
+  </div>
+</div>
+<div class="pestanas">
+  {% for e, n in [('generado','Por entregar'),('entregado','Entregadas'),('atendido','Atendidas'),('anulado','Anuladas'),('todos','Todas')] %}
+    <a href="?estado={{ e }}" class="{{ 'activo' if estado == e }}">{{ n }}</a>{% endfor %}
+</div>
+<div class="tarjeta tabla-cont" style="padding:0">
+<table>
+  <thead><tr><th>N.°</th><th>Fecha</th><th>Predio</th><th>Suscriptor</th><th>Ruta</th><th class="num">Facturas</th><th class="num">Deuda</th><th>Estado</th><th></th></tr></thead>
+  <tbody>
+  {% for a in filas %}
+    <tr>
+      <td>{{ '%05d'|format(a.id) }}</td><td>{{ a.fecha|fecha }}</td>
+      <td><a href="{{ url_for('suscriptores.ver_predio', predio_id=a.predio_id) }}">{{ a.codigo }}</a></td>
+      <td>{{ a.nombre }}<div class="suave" style="font-size:.78rem">{{ a.direccion }}</div></td><td>{{ a.ruta }}</td>
+      <td class="num">{{ a.facturas_vencidas }}</td><td class="num">{{ a.deuda|pesos }}</td>
+      <td><span class="etq {{ 'ambar' if a.estado == 'generado' else 'azul' if a.estado == 'entregado' else 'verde' if a.estado == 'atendido' else '' }}">{{ a.estado }}</span>
+        {% if a.fecha_entrega %}<div class="suave" style="font-size:.75rem">Entregada {{ a.fecha_entrega|fecha }}</div>{% endif %}</td>
+      <td class="en-linea" style="flex-wrap:nowrap">
+        <a class="btn sec peq" href="{{ url_for('.avisos_pdf', id=a.id) }}" target="_blank">PDF</a>
+        {% if a.estado == 'generado' %}<form method="post" action="{{ url_for('.estado_aviso', aviso_id=a.id) }}">{{ csrf() }}<input type="hidden" name="estado" value="entregado"><button class="btn peq">Entregada</button></form>{% endif %}
+        {% if a.estado in ('generado','entregado') %}
+          <form method="post" action="{{ url_for('.estado_aviso', aviso_id=a.id) }}">{{ csrf() }}<input type="hidden" name="estado" value="atendido"><button class="btn sec peq">Atendida</button></form>
+          <form method="post" action="{{ url_for('.estado_aviso', aviso_id=a.id) }}" data-confirmar="¿Anular esta carta?">{{ csrf() }}<input type="hidden" name="estado" value="anulado"><button class="btn rojo peq">Anular</button></form>
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}<tr><td colspan="9" class="vacio">No hay cartas en este estado.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="suave" style="font-size:.82rem">El texto de la carta se cambia en Configuración → parámetro <code>carta_cuerpo</code>.</p>
+{% endblock %}

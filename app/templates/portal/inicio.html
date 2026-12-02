@@ -1,0 +1,59 @@
+{% from 'macros.html' import ondas %}
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consulta de facturas · {{ P.empresa_sigla }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='marca/simbolo_64.png') }}"></head>
+<body class="publico">
+<header class="cabeza">
+  <div class="interior"><div class="marca"><img src="{{ url_for('static', filename='marca/simbolo_192.png') }}" alt="">
+    <span><b>{{ P.empresa_sigla }}</b><small>Acueducto La Rápida · Consulta tu factura</small></span></div></div>
+  {{ ondas() }}
+</header>
+<main>
+  {% if error %}<div class="msg error">{{ error }}</div>{% endif %}
+  {% if not datos %}
+    <div class="tarjeta" style="max-width:480px">
+      <h1 style="font-size:1.5rem">Consulta tu factura de agua</h1>
+      <p class="sub">Escribe el <b>código del predio</b> (sale arriba en tu factura) y el <b>número de documento</b> del titular.</p>
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="campo"><label for="codigo">Código del predio</label><input id="codigo" name="codigo" inputmode="numeric" required></div>
+        <div class="campo"><label for="documento">Número de documento</label><input id="documento" name="documento" inputmode="numeric" required></div>
+        <button class="btn grande ancho">Consultar</button>
+      </form>
+    </div>
+  {% else %}
+    <h1 style="font-size:1.5rem">{{ datos.p.nombre }}</h1>
+    <p class="sub">Predio {{ datos.p.codigo }} · {{ datos.p.direccion }}</p>
+    <div class="saldo {{ 'al-dia' if datos.deuda <= 0 }}">
+      <div class="t">Saldo pendiente</div><div class="v">{{ datos.deuda|pesos }}</div>
+      <div class="n">{{ 'Puedes pagar en la oficina de la asociación o en los puntos autorizados.' if datos.deuda > 0 else 'Estás al día. Gracias por pagar a tiempo.' }}</div>
+    </div>
+    {% if datos.pago and datos.deuda > 0 %}
+    <div class="tarjeta" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+      {% if datos.pago.qr %}<img src="{{ url_for('.qr_pago') }}" alt="Código QR para pagar" style="width:150px;height:150px;border-radius:8px;background:#fff">{% endif %}
+      <div style="flex:1;min-width:220px"><h3>Paga por transferencia o QR</h3>
+        {% for l in datos.pago.lineas %}<div style="margin:3px 0{{ ';font-weight:700' if l.startswith('En la descripción') }}">{{ l }}</div>{% endfor %}</div>
+    </div>
+    {% endif %}
+    <div class="tarjeta tabla-cont"><table><thead><tr><th>Periodo</th><th class="num">Consumo</th><th class="num">Valor</th><th class="num">Saldo</th><th></th></tr></thead><tbody>
+    {% for f in datos.facturas %}
+      <tr><td>{{ f.periodo|periodo|capitalize }}</td><td class="num">{{ f.consumo_m3 }} m³</td><td class="num">{{ f.total_periodo|pesos }}</td>
+        <td class="num">{% if f.saldo <= 0 %}<span class="etq verde">Pagada</span>{% else %}{{ f.saldo|pesos }}{% endif %}</td>
+        <td class="num"><a class="btn sec peq" href="{{ url_for('.factura', factura_id=f.id) }}" target="_blank">Ver PDF</a></td></tr>
+    {% else %}<tr><td colspan="5" class="vacio">Aún no hay facturas.</td></tr>{% endfor %}
+    </tbody></table></div>
+    <h2>Tus pagos y abonos</h2>
+    <div class="tarjeta tabla-cont"><table><thead><tr><th>Fecha</th><th>Recibo</th><th>Tipo</th><th class="num">Valor</th><th class="num">Quedaste debiendo</th></tr></thead><tbody>
+    {% for pg in datos.pagos %}
+      <tr><td>{{ pg.fecha|fecha }}</td><td>{{ pg.numero_recibo }}</td>
+        <td>{% if pg.tipo %}<span class="etq {{ {'abono':'ambar','total':'verde','anticipado':'azul'}[pg.tipo] }}">{{ {'abono':'Abono','total':'Pago total','anticipado':'Pago anticipado'}[pg.tipo] }}</span>{% endif %}</td>
+        <td class="num">{{ pg.valor|pesos }}</td><td class="num">{{ pg.deuda_despues|pesos if pg.deuda_despues is not none else '' }}</td></tr>
+    {% else %}<tr><td colspan="5" class="vacio">Aún no hay pagos registrados.</td></tr>{% endfor %}
+    </tbody></table></div>
+    <p><a href="{{ url_for('.salir') }}">Consultar otro predio</a></p>
+  {% endif %}
+</main>
+<p class="pie-publico">{{ P.empresa_nombre }} · NIT {{ P.empresa_nit }} · Tel. {{ P.empresa_telefono }}<br>Tus datos se tratan conforme a la Ley 1581 de 2012.</p>
+</body></html>

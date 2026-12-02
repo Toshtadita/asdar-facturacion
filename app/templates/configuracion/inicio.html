@@ -1,0 +1,89 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Configuración{% endblock %}
+{% block contenido %}
+<h1>Configuración</h1>
+<p class="sub">Solo para administradores. Todos los cambios quedan en el registro de auditoría.</p>
+
+<div class="grid g2">
+  <div class="tarjeta">
+    <h3>Usuarios</h3>
+    <table><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Activo</th><th>Nueva clave</th><th></th></tr></thead><tbody>
+    {% for u in usuarios %}
+      {% set fid = 'fu' ~ u.id %}
+      <tr>
+        <td><input form="{{ fid }}" name="nombre" value="{{ u.nombre }}"></td><td>{{ u.usuario }}</td>
+        <td><select form="{{ fid }}" name="rol">{% for r in ['admin','facturacion','lector'] %}<option {{ 'selected' if u.rol == r }}>{{ r }}</option>{% endfor %}</select></td>
+        <td><input form="{{ fid }}" type="checkbox" name="activo" value="1" {{ 'checked' if u.activo }}></td>
+        <td><input form="{{ fid }}" name="clave" type="password" placeholder="(sin cambio)" minlength="10" autocomplete="new-password"></td>
+        <td><button form="{{ fid }}" class="btn sec peq">Guardar</button></td></tr>
+    {% endfor %}
+    </tbody></table>
+    {% for u in usuarios %}<form id="fu{{ u.id }}" method="post" action="{{ url_for('.editar_usuario', usuario_id=u.id) }}">{{ csrf() }}</form>{% endfor %}
+    <details style="margin-top:12px"><summary>Crear usuario</summary>
+      <form method="post" action="{{ url_for('.crear_usuario') }}" style="margin-top:10px">{{ csrf() }}
+        <div class="fila">
+          <div class="campo"><label>Nombre</label><input name="nombre" required></div>
+          <div class="campo"><label>Usuario</label><input name="usuario" required></div>
+          <div class="campo"><label>Contraseña</label><input name="clave" type="password" minlength="10" required></div>
+          <div class="campo"><label>Rol</label><select name="rol"><option value="facturacion">facturación (oficina)</option><option value="lector">lector (celular)</option><option value="admin">admin</option></select></div>
+        </div>
+        <button class="btn">Crear</button>
+      </form>
+    </details>
+    <p class="ayuda">Roles: <b>admin</b> todo · <b>facturacion</b> oficina y caja (no cambia tarifas ni usuarios) · <b>lector</b> solo la app del celular.</p>
+  </div>
+
+  <div class="tarjeta">
+    <h3>Lectores por ruta</h3>
+    {% set lectores = usuarios|selectattr('rol', 'equalto', 'lector')|selectattr('activo')|list %}
+    {% if lectores %}
+    <form method="post" action="{{ url_for('.guardar_lectores') }}">{{ csrf() }}
+      <table><thead><tr><th>Ruta</th>{% for u in lectores %}<th>{{ u.nombre }}</th>{% endfor %}</tr></thead><tbody>
+      {% for r in rutas %}<tr><td>{{ r.nombre }}</td>{% for u in lectores %}<td><input type="checkbox" name="rl_{{ r.id }}_{{ u.id }}" {{ 'checked' if (r.id, u.id) in asignaciones }}></td>{% endfor %}</tr>{% endfor %}
+      </tbody></table>
+      <button class="btn" style="margin-top:10px">Guardar asignación</button>
+    </form>
+    {% else %}<p class="suave">Cree usuarios con rol "lector" para asignarles rutas.</p>{% endif %}
+
+    <h3 style="margin-top:20px">Rutas</h3>
+    <p>{% for r in rutas %}<span class="etq azul">{{ r.nombre }} · {{ r.ciclo }}</span> {% endfor %}</p>
+    <form method="post" action="{{ url_for('.crear_ruta') }}" class="en-linea">{{ csrf() }}
+      <div class="campo"><label>Ciclo</label><select name="ciclo_id">{% for c in ciclos %}<option value="{{ c.id }}">{{ c.nombre }}</option>{% endfor %}</select></div>
+      <div class="campo"><label>Nueva ruta</label><input name="nombre" required></div>
+      <button class="btn sec">Crear ruta</button>
+    </form>
+  </div>
+</div>
+
+<form class="tarjeta" method="post" action="{{ url_for('.guardar_parametros') }}">
+  {{ csrf() }}
+  <div class="barra" style="margin:0"><h3>Parámetros del sistema</h3><button class="btn">Guardar parámetros</button></div>
+  <table><tbody>
+  {% for p in parametros %}
+    <tr><td style="width:32%"><b>{{ p.clave }}</b><div class="suave" style="font-size:.8rem">{{ p.descripcion }}</div></td>
+      <td>{% if p.valor|length > 80 %}<textarea name="p_{{ p.clave }}" rows="4">{{ p.valor }}</textarea>{% else %}<input name="p_{{ p.clave }}" value="{{ p.valor }}">{% endif %}</td></tr>
+  {% endfor %}
+  </tbody></table>
+</form>
+<div class="tarjeta" id="imagenes">
+  <h3>Imágenes de la factura</h3>
+  <p class="suave">PNG o JPG de hasta 2 MB. El QR debe ser el que genera la app del banco para la cuenta <b>a nombre de la asociación</b>; cada cambio queda en la auditoría.
+    Para que aparezca el recuadro de pago, llene también los parámetros <code>pago_banco</code> y <code>pago_numero_cuenta</code>.</p>
+  <div class="grid g3">
+  {% for tipo, (nombre, existe) in imagenes.items() %}
+    <form method="post" action="{{ url_for('.subir_imagen', tipo=tipo) }}" enctype="multipart/form-data" class="kpi">
+      {{ csrf() }}
+      <div class="t">{{ nombre }}</div>
+      <div style="height:130px;display:grid;place-items:center;margin:10px 0;background:#f8fafc;border-radius:8px">
+        {% if existe %}<img src="{{ url_for('.ver_imagen', tipo=tipo) }}?v={{ range(1000)|random }}" alt="{{ nombre }}" style="max-height:120px;max-width:100%">
+        {% elif tipo == 'logo' %}<img src="{{ url_for('static', filename='marca/logo.png') }}" alt="Logo incluido" style="max-height:110px"><span class="suave" style="font-size:.8rem">Logo oficial incluido. Suba otro solo si cambia.</span>
+        {% else %}<span class="suave">Sin imagen</span>{% endif %}
+      </div>
+      <input type="file" name="archivo" accept="image/png,image/jpeg" required>
+      <button class="btn sec peq" style="margin-top:8px">{{ 'Reemplazar' if existe else 'Subir' }}</button>
+    </form>
+  {% endfor %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Recibo {{ pago.numero_recibo }}{% endblock %}
+{% block contenido %}
+<div class="barra">
+  <div><h1>Recibo de caja N.° {{ pago.numero_recibo }} {% if pago.estado == 'anulado' %}<span class="etq rojo">Anulado</span>{% endif %}
+    {% if pago.tipo and pago.estado != 'anulado' %}<span class="etq {{ {'abono':'ambar','total':'verde','anticipado':'azul'}[pago.tipo] }}" style="font-size:1rem;vertical-align:middle">{{ {'abono':'Abono','total':'Pago total','anticipado':'Pago anticipado'}[pago.tipo] }}</span>{% endif %}</h1>
+    <p class="sub">{{ pago.fecha|fecha_larga }} · <a href="{{ url_for('suscriptores.ver_predio', predio_id=pago.predio_id) }}">{{ pago.suscriptor }} ({{ pago.codigo }})</a></p></div>
+  <div class="acciones">
+    <a class="btn" href="{{ url_for('.recibo_pdf', pago_id=pago.id) }}" target="_blank">Imprimir recibo</a>
+    <a class="btn sec" href="{{ url_for('.inicio') }}">Otro pago</a>
+  </div>
+</div>
+<div class="grid g3">
+  <div class="kpi bien"><div class="t">Valor</div><div class="v">{{ pago.valor|pesos }}</div><div class="n">{{ medios[pago.medio] }}{% if pago.referencia %} · {{ pago.referencia }}{% endif %}</div></div>
+  {% set despues = pago.deuda_despues if pago.deuda_despues is not none else pago.deuda_actual %}
+  <div class="kpi {{ 'alerta' if despues > 0 else 'bien' }}"><div class="t">{{ 'Queda debiendo' if despues > 0 else 'Deuda después del pago' }}</div><div class="v">{{ despues|pesos }}</div>
+    <div class="n">{% if pago.deuda_antes is not none %}Debía {{ pago.deuda_antes|pesos }}{% endif %}{{ ' · Quedó a paz y salvo' if despues <= 0 and pago.deuda_antes }}</div></div>
+  <div class="kpi"><div class="t">Saldo a favor</div><div class="v">{{ pago.a_favor|pesos }}</div></div>
+</div>
+<div class="tarjeta" style="margin-top:16px">
+  <h3>Aplicado a</h3>
+  <table><tbody>
+  {% for a in pago.aplicaciones %}<tr><td>{{ 'Abono a la factura' if a.queda > 0 else 'Pago de la factura' }} {{ a.numero }}</td><td>{{ a.periodo|periodo|capitalize }}</td><td class="num">{{ a.valor|pesos }}</td>
+    <td class="num">{% if a.queda > 0 %}<span class="etq ambar">Queda debiendo {{ a.queda|pesos }}</span>{% else %}<span class="etq verde">Factura pagada</span>{% endif %}</td></tr>
+  {% else %}<tr><td class="suave">No había facturas pendientes: queda como saldo a favor para la próxima factura.</td></tr>{% endfor %}
+  </tbody></table>
+  {% if pago.estado == 'aplicado' and g.usuario.rol == 'admin' %}
+  <details style="margin-top:14px"><summary>Anular este pago</summary>
+    <form method="post" action="{{ url_for('.anular', pago_id=pago.id) }}" data-confirmar="¿Anular el recibo {{ pago.numero_recibo }}?" style="margin-top:8px">{{ csrf() }}
+      <div class="campo"><label>Motivo</label><input name="motivo" required minlength="5"></div>
+      <button class="btn rojo">Anular pago</button></form>
+  </details>
+  {% elif pago.estado == 'anulado' %}<p class="rojo-t">Motivo: {{ pago.motivo_anulacion }}</p>{% endif %}
+</div>
+{% endblock %}

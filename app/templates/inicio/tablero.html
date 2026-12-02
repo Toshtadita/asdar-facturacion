@@ -1,0 +1,101 @@
+{% extends 'base.html' %}
+{% block titulo %}Tablero{% endblock %}
+{% block contenido %}
+{% set pe = abierto or ultimo %}
+
+<section class="mes" aria-label="Estado del mes">
+  <div class="ciclo">
+    <h1>{{ pe.periodo|periodo|capitalize if pe else 'Primer periodo' }}</h1>
+    <p class="cuando">{% if abierto %}Periodo abierto · lectura desde el {{ abierto.fecha_lectura|fecha }}{% elif ultimo %}Último periodo facturado · hoy es {{ hoy|fecha_larga }}{% else %}Aún no se ha abierto ningún periodo{% endif %}</p>
+    <ol class="pasos">
+      {% for p in pasos %}
+      <li class="{{ p.estado }}"><span class="punto" aria-hidden="true"></span>
+        <div><b>{{ p.nombre }}</b>{% if p.detalle %}<span>{{ p.detalle }}</span>{% endif %}</div>
+        <span class="cifra">{{ p.cifra }}</span></li>
+      {% endfor %}
+    </ol>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      {% if abierto %}
+        <a class="btn" href="{{ url_for('lecturas.periodo', periodo_id=abierto.id) }}">Ver las lecturas</a>
+        <a class="btn sec" href="{{ url_for('facturacion.prefacturacion', periodo_id=abierto.id) }}">Pre-facturación</a>
+        {% if resumen.total and resumen.aprobadas == resumen.total %}<a class="btn verde" href="{{ url_for('facturacion.liquidar', periodo_id=abierto.id) }}">Liquidar el periodo</a>{% endif %}
+      {% else %}
+        <a class="btn" href="{{ url_for('lecturas.inicio') }}">Abrir el siguiente periodo</a>
+        {% if ultimo %}<a class="btn sec" href="{{ url_for('facturacion.pdf_periodo', periodo_id=ultimo.id) }}" target="_blank">Imprimir facturas</a>{% endif %}
+      {% endif %}
+      <a class="btn sec" href="{{ url_for('caja.inicio') }}">Registrar un pago</a>
+    </div>
+  </div>
+
+  <div class="sectores">
+    <div class="enc"><h3>Lecturas por sector</h3>
+      <span class="suave">{{ 'Se llenan a medida que llegan las lecturas' if abierto else 'Periodo completo' }}</span></div>
+    {% if sectores %}
+    <div class="tanques">
+      {% for s in sectores %}
+      {% set alto = ([s.pct, 3]|max) if s.tomadas else 0 %}
+      <div class="tanque">
+        <div class="cuerpo" role="img" aria-label="{{ s.nombre }}: {{ s.pct }}% de las lecturas tomadas">
+          <div class="nivel {{ 'lleno' if s.pct == 100 }}" style="height:{{ alto }}%">
+            {% if alto %}<svg viewBox="0 0 200 10" preserveAspectRatio="none" aria-hidden="true"><path d="M0 5 Q12.5 0 25 5 T50 5 T75 5 T100 5 T125 5 T150 5 T175 5 T200 5 V10 H0Z" fill="#19b2ea"/></svg>{% endif %}
+          </div>
+          <span class="pct {{ 'sobre-agua' if s.pct >= 22 }}">{{ s.pct }}%</span>
+        </div>
+        <h4>{{ s.nombre_corto }}</h4>
+        <p>{{ s.tomadas }} de {{ s.total }} predios{% if s.lectores %}<br>Lee: {{ s.lectores|join(' y ') }}{% endif %}</p>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+      <p class="suave">Cuando abra un periodo, aquí verá cómo avanza cada sector.</p>
+    {% endif %}
+  </div>
+</section>
+
+<div class="cifras">
+  <div class="kpi"><div class="t">Predios activos</div><div class="v">{{ d.predios_activos|numero }}</div><div class="n">{{ d.suscriptores|numero }} suscriptores</div></div>
+  <div class="kpi bien"><div class="t">Recaudado este mes</div><div class="v">{{ d.recaudo_mes|pesos }}</div><div class="n">{{ d.pagos_mes }} pagos registrados</div></div>
+  <div class="kpi {{ 'alerta' if d.cartera > 0 }}"><div class="t">Cartera por cobrar</div><div class="v">{{ d.cartera|pesos }}</div><div class="n">{{ d.acuerdos }} {{ 'acuerdo de pago vigente' if d.acuerdos == 1 else 'acuerdos de pago vigentes' }}</div></div>
+  {% if facturado %}<div class="kpi"><div class="t">Agua facturada en {{ ultimo.periodo|periodo }}</div><div class="v">{{ facturado.m3|numero }} m³</div><div class="n">{{ facturado.facturas|numero }} facturas · {{ facturado.valor|pesos }}</div></div>{% endif %}
+</div>
+
+<div class="grid g2 g-tablero">
+  <div class="tarjeta">
+    <div class="barra" style="margin-bottom:10px;align-items:center"><h3 style="margin:0">Facturado y recaudado por periodo</h3>
+      <div class="leyenda"><span><i style="background:var(--profundo)"></i>Facturado</span><span><i style="background:var(--agua)"></i>Recaudado</span></div></div>
+    {% if historico %}
+    {% set n = historico|length %}{% set ancho = 640 %}{% set alto = 200 %}{% set paso = ancho / n %}{% set bw = [paso * 0.28, 34]|min %}
+    <svg class="grafica" viewBox="0 0 {{ ancho }} {{ alto + 34 }}" role="img" aria-label="Facturado y recaudado de los últimos {{ n }} periodos">
+      {% for i in range(5) %}{% set y = alto - (alto - 24) * i / 4 %}<line class="eje" x1="0" x2="{{ ancho }}" y1="{{ y }}" y2="{{ y }}" {% if i %}stroke-dasharray="3 4"{% endif %}/>{% endfor %}
+      {% for h in historico %}
+        {% set cx = paso * loop.index0 + paso / 2 %}
+        {% set hf = h.facturado / maximo * (alto - 24) %}{% set hr = h.recaudado / maximo * (alto - 24) %}
+        <rect x="{{ cx - bw - 2 }}" y="{{ alto - hf }}" width="{{ bw }}" height="{{ hf }}" rx="4" fill="#002058"><title>Facturado {{ h.facturado|pesos }}</title></rect>
+        <rect x="{{ cx + 2 }}" y="{{ alto - hr }}" width="{{ bw }}" height="{{ hr }}" rx="4" fill="#00a0e0"><title>Recaudado {{ h.recaudado|pesos }}</title></rect>
+        <text class="valor" x="{{ cx - bw / 2 - 2 }}" y="{{ alto - hf - 6 }}" text-anchor="middle">{{ '%.1f'|format(h.facturado / 1000000) }} M</text>
+        <text x="{{ cx }}" y="{{ alto + 22 }}" text-anchor="middle">{{ h.periodo|periodo }}</text>
+      {% endfor %}
+    </svg>
+    {% else %}<p class="suave">La gráfica aparece cuando haya periodos liquidados.</p>{% endif %}
+  </div>
+
+  <div class="tarjeta">
+    <h3>Requiere atención</h3>
+    {% set alertas = (resumen.con_alerta or 0) if resumen else 0 %}
+    <ul class="atender">
+      <li><span class="n {{ 'oxido' if alertas else 'cero' }}">{{ alertas }}</span>
+        <div><b>Lecturas por revisar</b><span>Consumo cero, lectura menor o consumo muy distinto al promedio</span></div>
+        {% if abierto and alertas %}<a class="btn sec peq" href="{{ url_for('lecturas.periodo', periodo_id=abierto.id, ver='alertas') }}">Revisar</a>{% endif %}</li>
+      <li><span class="n {{ 'oxido' if fugas else 'cero' }}">{{ fugas }}</span>
+        <div><b>Posibles fugas</b><span>Consumo de más frente al promedio del predio o fuga vista por el lector</span></div>
+        {% if abierto and fugas %}<a class="btn sec peq" href="{{ url_for('lecturas.periodo', periodo_id=abierto.id, ver='alertas') }}">Ver</a>{% endif %}</li>
+      <li><span class="n {{ 'oxido' if d.morosos else 'cero' }}">{{ d.morosos }}</span>
+        <div><b>Con {{ P.meses_para_aviso }} o más facturas vencidas</b><span>Para carta de cobro o acuerdo de pago</span></div>
+        {% if d.morosos %}<a class="btn sec peq" href="{{ url_for('cartera.inicio', minimo=P.meses_para_aviso) }}">Cartera</a>{% endif %}</li>
+      <li><span class="n {{ '' if d.avisos_pendientes else 'cero' }}">{{ d.avisos_pendientes }}</span>
+        <div><b>Cartas por entregar</b><span>Generadas y pendientes de entregar al suscriptor</span></div>
+        {% if d.avisos_pendientes %}<a class="btn sec peq" href="{{ url_for('cartera.avisos') }}">Cartas</a>{% endif %}</li>
+    </ul>
+  </div>
+</div>
+{% endblock %}

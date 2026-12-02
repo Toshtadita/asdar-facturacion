@@ -1,0 +1,11 @@
+flask>=3.1
+pymysql>=1.1
+cryptography>=44        # necesario para la contraseña de MySQL 8 (caching_sha2_password)
+reportlab>=4.2
+openpyxl>=3.1          # informe contable en Excel
+pillow>=11.0          # validar imágenes subidas (logo, QR)
+waitress>=3.0
+python-dotenv>=1.0
+pytest>=8.0
+# Opcional: ventana propia en lugar de Edge en modo aplicación
+# pywebview>=5.0

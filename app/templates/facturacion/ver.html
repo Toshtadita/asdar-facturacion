@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Factura {{ f.numero }}{% endblock %}
+{% block contenido %}
+<div class="barra">
+  <div><h1>Factura N.° {{ f.numero }} {% if f.estado == 'anulada' %}<span class="etq rojo">Anulada</span>{% endif %}</h1>
+    <p class="sub">{{ f.periodo|periodo }} · <a href="{{ url_for('suscriptores.ver_predio', predio_id=f.predio_id) }}">{{ f.suscriptor_nombre }} ({{ f.codigo }})</a></p></div>
+  <div class="acciones">
+    <a class="btn" href="{{ url_for('.pdf', factura_id=f.id) }}" target="_blank">Ver / imprimir PDF</a>
+    {% if f.estado == 'emitida' and f.saldo > 0 %}<a class="btn verde" href="{{ url_for('caja.cobrar', predio_id=f.predio_id) }}">$ Registrar pago</a>{% endif %}
+  </div>
+</div>
+<div class="grid g4">
+  <div class="kpi"><div class="t">Consumo</div><div class="v">{{ f.consumo_m3 }} m³</div><div class="n">{{ f.metodo_consumo }} · {{ f.lectura_anterior or '—' }} → {{ f.lectura_actual or '—' }}</div></div>
+  <div class="kpi"><div class="t">Valor del mes</div><div class="v">{{ f.total_periodo|pesos }}</div></div>
+  <div class="kpi"><div class="t">Total a pagar</div><div class="v">{{ f.total_a_pagar|pesos }}</div><div class="n">Incluye saldo anterior {{ f.saldo_anterior|pesos }}{% if f.abonos %} (debía {{ f.deuda_anterior|pesos }} y abonó {{ f.abonos|sum(attribute='aplicado')|pesos }}){% endif %}</div></div>
+  <div class="kpi {{ 'bien' if f.saldo <= 0 else 'alerta' }}"><div class="t">Saldo de esta factura</div><div class="v">{{ f.saldo|pesos }}</div><div class="n">Vence {{ f.fecha_vencimiento|fecha }}</div></div>
+</div>
+<div class="grid g2" style="margin-top:16px">
+  <div class="tarjeta">
+    <h3>Liquidación</h3>
+    <table><tbody>
+      {% for r in f.detalle %}<tr><td>{{ r.descripcion }}</td><td class="suave">{% if r.concepto.startswith('consumo_') %}{{ r.cantidad|int }} m³ × {{ r.valor_unitario|pesos }}{% endif %}</td><td class="num">{{ r.valor|pesos }}</td></tr>{% endfor %}
+    </tbody><tfoot><tr><td colspan="2">Total del mes</td><td class="num">{{ f.total_periodo|pesos }}</td></tr></tfoot></table>
+  </div>
+  <div class="tarjeta">
+    <h3>Pagos aplicados a esta factura</h3>
+    <table><tbody>
+      {% for a in aplicaciones %}<tr><td><a href="{{ url_for('caja.recibo', pago_id=a.pago_id) }}">Recibo {{ a.numero_recibo }}</a> {% if a.estado == 'anulado' %}<span class="etq rojo">Anulado</span>{% endif %}</td><td>{{ a.fecha|fecha }}</td><td class="num">{{ a.valor|pesos }}</td></tr>
+      {% else %}<tr><td class="vacio">Sin pagos.</td></tr>{% endfor %}
+    </tbody></table>
+    {% if f.estado == 'emitida' and f.pagado == 0 and f.lectura_id %}
+    <details style="margin-top:14px"><summary>Corregir consumo (refacturar)</summary>
+      <form method="post" action="{{ url_for('.corregir', factura_id=f.id) }}" data-confirmar="Se anulará la factura {{ f.numero }} y se generará una nueva. ¿Continuar?" style="margin-top:8px">{{ csrf() }}
+        <div class="fila">
+          <div class="campo"><label>Consumo correcto (m³)</label><input name="consumo" type="number" min="0" required value="{{ f.consumo_m3 }}"></div>
+          <div class="campo"><label>Lectura actual correcta (opcional)</label><input name="lectura_actual" type="number" min="0"></div>
+        </div>
+        <div class="campo"><label>Motivo</label><input name="motivo" required minlength="5" placeholder="Ej. error de digitación en la lectura"></div>
+        <button class="btn">Corregir factura</button></form>
+    </details>
+    {% endif %}
+    {% if f.estado == 'emitida' and g.usuario.rol == 'admin' and f.pagado == 0 %}
+    <details style="margin-top:14px"><summary>Anular factura</summary>
+      <form method="post" action="{{ url_for('.anular', factura_id=f.id) }}" data-confirmar="¿Anular la factura {{ f.numero }}?" style="margin-top:8px">{{ csrf() }}
+        <div class="campo"><label>Motivo</label><input name="motivo" required minlength="5"></div>
+        <button class="btn rojo">Anular</button></form>
+    </details>
+    {% elif f.estado == 'anulada' %}<p class="rojo-t">Motivo de anulación: {{ f.motivo_anulacion }}</p>{% endif %}
+  </div>
+</div>
+{% endblock %}

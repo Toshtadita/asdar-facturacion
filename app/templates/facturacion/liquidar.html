@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Liquidar {{ pe.periodo }}{% endblock %}
+{% block contenido %}
+<h1>Liquidar periodo · {{ pe.periodo|periodo }}</h1>
+<p class="sub">Antes de liquidar, revise la <a href="{{ url_for('.prefacturacion', periodo_id=pe.id) }}">pre-facturación</a>. Liquidar convierte las lecturas aprobadas en facturas. Es un paso único: después ya no se pueden cambiar las lecturas de este mes.</p>
+{% if pe.estado != 'abierto' %}
+  <div class="msg aviso">Este periodo ya fue liquidado. <a href="{{ url_for('.lista', periodo=pe.id) }}">Ver sus facturas</a>.</div>
+{% elif problemas %}
+  <div class="msg error"><b>Todavía no se puede liquidar:</b><ul>{% for p in problemas %}<li>{{ p }}</li>{% endfor %}</ul>
+    {% if pendientes_revision %}<a class="btn" href="{{ url_for('.prefacturacion', periodo_id=pe.id) }}">Ir a la pre-facturación</a>
+    {% else %}<a class="btn sec" href="{{ url_for('lecturas.periodo', periodo_id=pe.id) }}">Ir a revisar lecturas</a>{% endif %}</div>
+{% else %}
+<div class="grid g3">
+  <div class="kpi"><div class="t">Facturas a generar</div><div class="v">{{ estimado.n|numero }}</div></div>
+  <div class="kpi"><div class="t">Consumo total</div><div class="v">{{ estimado.m3|numero }} m³</div></div>
+  <div class="kpi"><div class="t">Por promedio / ajustadas</div><div class="v">{{ estimado.promedio or 0 }} / {{ estimado.ajustado or 0 }}</div></div>
+</div>
+<form method="post" class="tarjeta" style="margin-top:16px" data-confirmar="Se generarán {{ estimado.n }} facturas. ¿Liquidar el periodo?">
+  {{ csrf() }}
+  <div class="fila">
+    <div class="campo"><label>Fecha de emisión</label><input type="date" name="fecha_emision" value="{{ fechas[0].isoformat() }}"></div>
+    <div class="campo"><label>Pago sin recargo</label><input value="{{ fechas[1]|fecha }}" disabled><div class="ayuda">Día {{ P.dia_vencimiento }} del mes siguiente</div></div>
+    <div class="campo"><label>Pago con recargo</label><input value="{{ fechas[2]|fecha }}" disabled></div>
+  </div>
+  <p class="suave">Los números de factura empiezan en <b>{{ P.siguiente_numero_factura }}</b>. Si un predio tiene saldo a favor, se descuenta solo.</p>
+  <button class="btn verde grande">Liquidar y generar facturas</button>
+</form>
+{% endif %}
+{% endblock %}

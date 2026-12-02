@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% block titulo %}Cartera{% endblock %}
+{% block contenido %}
+<div class="barra">
+  <div><h1>Cartera</h1><p class="sub">{{ filas|length }} predios · deuda {{ total|pesos }}.
+    {% if not suspension %}Suspensiones desactivadas: la cartera se gestiona con cartas y acuerdos de pago.{% endif %}</p></div>
+  <div class="acciones">
+    <a class="btn" href="{{ url_for('.avisos') }}">Cartas de cobro{% if candidatos %} ({{ candidatos }} por generar){% endif %}</a>
+    <a class="btn sec" href="{{ url_for('.acuerdos') }}">Acuerdos de pago</a>
+  </div>
+</div>
+<form class="tarjeta en-linea" method="get">
+  <div class="campo"><label>Facturas vencidas</label><select name="minimo" data-autoenviar>
+    {% for n in [1, 2, 3, 4, 6, 12] %}<option value="{{ n }}" {{ 'selected' if minimo == n }}>{{ n }} o más</option>{% endfor %}</select></div>
+  <div class="campo"><label>Ruta</label><select name="ruta" data-autoenviar><option value="">Todas</option>
+    {% for r in rutas %}<option value="{{ r.id }}" {{ 'selected' if ruta == r.id }}>{{ r.nombre }}</option>{% endfor %}</select></div>
+</form>
+<div class="tarjeta tabla-cont" style="padding:0">
+<table>
+  <thead><tr><th>Código</th><th>Suscriptor</th><th>Dirección</th><th>Ruta</th><th class="num">Vencidas</th><th class="num">Deuda</th><th>Situación</th><th></th></tr></thead>
+  <tbody>
+  {% for f in filas %}
+    <tr>
+      <td><a href="{{ url_for('suscriptores.ver_predio', predio_id=f.predio_id) }}"><b>{{ f.codigo }}</b></a></td>
+      <td>{{ f.nombre }}{% if f.telefono %}<div class="suave" style="font-size:.78rem">{{ f.telefono }}</div>{% endif %}</td>
+      <td>{{ f.direccion }}</td><td>{{ f.ruta }}</td>
+      <td class="num {{ 'rojo-t' if f.facturas_vencidas >= meses_aviso }}">{{ f.facturas_vencidas }}</td>
+      <td class="num">{{ f.deuda|pesos }}</td>
+      <td>{% if f.acuerdos %}<span class="etq azul">Con acuerdo</span>{% endif %}
+          {% if f.ultimo_aviso %}<span class="etq">Carta {{ f.ultimo_aviso|fecha }}</span>{% endif %}
+          {% if f.estado_predio == 'suspendido' %}<span class="etq ambar">Suspendido</span>{% endif %}</td>
+      <td class="en-linea" style="flex-wrap:nowrap">
+        <a class="btn peq" href="{{ url_for('caja.cobrar', predio_id=f.predio_id) }}">Cobrar</a>
+        {% if not f.acuerdos %}<a class="btn sec peq" href="{{ url_for('.nuevo_acuerdo', predio_id=f.predio_id) }}">Acuerdo</a>{% endif %}
+      </td>
+    </tr>
+  {% else %}<tr><td colspan="8" class="vacio">Nadie debe con este filtro. 🎉</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

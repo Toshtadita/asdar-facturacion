@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block titulo %}{{ titulo }}{% endblock %}
+{% block contenido %}
+<div class="barra">
+  <div><h1>{{ titulo }}</h1><p class="sub"><a href="{{ url_for('.inicio') }}">← Reportes</a></p></div>
+  <div class="acciones">
+    {% set args = request.args.to_dict() %}{% set _ = args.update({'formato': 'csv'}) %}
+    <a class="btn" href="?{{ args|urlencode }}">Descargar Excel (CSV)</a>
+    <button type="button" class="btn sec" data-imprimir>Imprimir</button>
+  </div>
+</div>
+<form class="tarjeta en-linea no-imprimir" method="get">
+  {% if nombre in ('facturacion', 'consumos') %}
+    <div class="campo"><label>Periodo</label><select name="periodo">{% for p in periodos %}<option value="{{ p.id }}" {{ 'selected' if p.id == periodo_id }}>{{ p.periodo|periodo }}</option>{% endfor %}</select></div>
+  {% elif nombre in ('recaudo', 'pagos', 'auditoria') %}
+    <div class="campo"><label>Desde</label><input type="date" name="desde" value="{{ desde }}"></div>
+    <div class="campo"><label>Hasta</label><input type="date" name="hasta" value="{{ hasta }}"></div>
+  {% endif %}
+  {% if nombre != 'cartera' %}<button class="btn">Ver</button>{% endif %}
+</form>
+{% if nombre == 'cartera' and totales.edades %}
+<div class="grid g4" style="margin-bottom:16px">
+  {% for k, e in totales.edades|dictsort %}<div class="kpi"><div class="t">{{ k }} factura(s) vencida(s)</div><div class="v">{{ e.deuda|pesos }}</div><div class="n">{{ e.predios }} predios</div></div>{% endfor %}
+</div>
+{% endif %}
+<div class="tarjeta tabla-cont" style="padding:0">
+<table>
+  <thead><tr>{% for c, t in columnas %}<th class="{{ 'num' if c in ('facturas','m3','promedio','valor','pagos','deuda','facturas_vencidas','consumo_m3','total_periodo','totales','abonos','valor_abonos','deuda_despues','numero_recibo') }}">{{ t }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for f in filas %}
+    <tr>{% for c, t in columnas %}
+      {% set v = f[c] %}
+      {% if c in ('valor','deuda','total_periodo','valor_abonos','deuda_despues') %}<td class="num">{{ v|pesos if v is not none }}</td>
+      {% elif c == 'tipo' %}<td>{% if v %}<span class="etq {{ {'Abono':'ambar','Pago total':'verde'}.get(v, 'azul') }}">{{ v }}</span>{% endif %}</td>
+      {% elif c in ('facturas','m3','promedio','pagos','facturas_vencidas','consumo_m3','totales','abonos') %}<td class="num">{{ v|numero }}</td>
+      {% elif c == 'fecha' or c == 'creado_en' %}<td>{{ v|fecha }}</td>
+      {% elif c == 'medio' %}<td>{{ v|replace('_', ' ') }}</td>
+      {% else %}<td>{{ v if v is not none }}</td>{% endif %}
+    {% endfor %}</tr>
+  {% else %}<tr><td colspan="{{ columnas|length }}" class="vacio">Sin datos.</td></tr>{% endfor %}
+  </tbody>
+  {% if totales and nombre != 'cartera' %}
+  <tfoot><tr>{% for c, t in columnas %}<td class="num">{% if c in totales %}{{ totales[c]|pesos if c in ('valor','deuda','valor_abonos') else totales[c]|numero }}{% elif loop.first %}Total{% endif %}</td>{% endfor %}</tr></tfoot>
+  {% endif %}
+</table>
+</div>
+{% endblock %}

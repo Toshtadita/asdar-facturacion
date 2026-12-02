@@ -1,0 +1,25 @@
+{% from 'macros.html' import csrf %}
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuración inicial · ASDAR</title>
+<script nonce="{{ csp_nonce() }}">try { if (localStorage.getItem('asdar-tema') === 'oscuro') document.documentElement.dataset.tema = 'oscuro'; } catch (e) {}</script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='marca/simbolo_64.png') }}"></head>
+<body><div class="entrada">
+  {% set titulo_lado = 'Bienvenido a ASDAR Facturación' %}
+  {% set texto_lado = 'Es el primer arranque. Cree el administrador; después, desde Configuración, podrá crear los usuarios de la oficina y de los lectores.' %}
+  {% include '_entrada_lado.html' %}
+  <div class="formulario">
+    <h2>Crear el administrador</h2>
+    <p class="sub">Esta cuenta puede cambiar tarifas, usuarios y datos de la asociación.</p>
+    {% for cat, m in get_flashed_messages(with_categories=true) %}<div class="msg {{ cat }}">{{ m }}</div>{% endfor %}
+    <form method="post">
+      {{ csrf() }}
+      <div class="campo"><label>Nombre completo</label><input name="nombre" required></div>
+      <div class="campo"><label>Usuario (para entrar)</label><input name="usuario" required placeholder="ej. sebastian"></div>
+      <div class="campo"><label>Contraseña</label><input name="clave" type="password" minlength="10" required><div class="ayuda">Mínimo 10 caracteres, con letras y números.</div></div>
+      <div class="campo"><label>Repita la contraseña</label><input name="clave2" type="password" minlength="10" required></div>
+      <button class="btn grande ancho">Crear administrador</button>
+    </form>
+  </div>
+</div></body></html>

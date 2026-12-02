@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf, campos_financiar_medidor with context %}
+{% block titulo %}Nuevo predio{% endblock %}
+{% block contenido %}
+<h1>Nuevo predio</h1>
+<p class="sub">Si el documento ya existe, el predio se asigna a ese suscriptor (una persona puede tener varios predios).</p>
+<form method="post">
+  {{ csrf() }}
+  <div class="tarjeta">
+    <h3>1. Suscriptor (persona o empresa)</h3>
+    <div class="fila">
+      <div class="campo"><label>Tipo de documento</label><select name="tipo_documento">{% for t in tipos_doc %}<option {{ 'selected' if f.tipo_documento == t }}>{{ t }}</option>{% endfor %}</select></div>
+      <div class="campo"><label>Número de documento</label><input name="numero_documento" value="{{ f.numero_documento }}" required></div>
+      <div class="campo" style="grid-column: span 2"><label>Nombre completo o razón social</label><input name="nombre" value="{{ f.nombre }}" required></div>
+      <div class="campo"><label>Teléfono</label><input name="telefono" value="{{ f.telefono }}"></div>
+      <div class="campo"><label>Correo</label><input name="correo" type="email" value="{{ f.correo }}"></div>
+    </div>
+  </div>
+  <div class="tarjeta">
+    <h3>2. Predio</h3>
+    <div class="fila">
+      <div class="campo"><label>Código del predio</label><input name="codigo" value="{{ f.codigo or codigo }}"><div class="ayuda">Es el número que verá el usuario en su factura.</div></div>
+      <div class="campo" style="grid-column: span 2"><label>Dirección</label><input name="direccion" value="{{ f.direccion }}" required></div>
+      <div class="campo"><label>Clase de uso</label><select name="clase_uso_id">{% for c in clases %}<option value="{{ c.id }}" {{ 'selected' if f.clase_uso_id|string == c.id|string }}>{{ c.descripcion }}</option>{% endfor %}</select></div>
+      <div class="campo"><label>Ruta (sector)</label><select name="ruta_id">{% for r in rutas %}<option value="{{ r.id }}" {{ 'selected' if f.ruta_id|string == r.id|string }}>{{ r.nombre }}</option>{% endfor %}</select></div>
+      <div class="campo"><label>Orden en la ruta</label><input name="orden_ruta" type="number" min="1" value="{{ f.orden_ruta }}" placeholder="Al final"></div>
+      <div class="campo"><label>Fecha de alta</label><input name="fecha_alta" type="date" value="{{ f.fecha_alta or hoy.isoformat() }}"></div>
+    </div>
+  </div>
+  <div class="tarjeta">
+    <h3>3. Medidor</h3>
+    <div class="fila">
+      <div class="campo"><label>Número de serie</label><input name="numero_serie" value="{{ f.numero_serie }}"><div class="ayuda">Déjelo vacío si aún no tiene medidor.</div></div>
+      <div class="campo"><label>Marca</label><input name="marca" value="{{ f.marca }}"></div>
+      <div class="campo"><label>Lectura inicial (m³)</label><input name="lectura_inicial" type="number" min="0" value="{{ f.lectura_inicial or 0 }}"></div>
+      <div class="campo"><label>Fecha de instalación</label><input name="fecha_instalacion" type="date" value="{{ f.fecha_instalacion or hoy.isoformat() }}"></div>
+    </div>
+    {{ campos_financiar_medidor(f) }}
+  </div>
+  <button class="btn grande">Guardar predio</button>
+  <a class="btn sec grande" href="{{ url_for('.lista') }}">Cancelar</a>
+</form>
+{% endblock %}

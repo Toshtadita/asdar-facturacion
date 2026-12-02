@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block titulo %}Reportes{% endblock %}
+{% block contenido %}
+<h1>Reportes</h1>
+<p class="sub">Todos se pueden descargar en Excel.</p>
+<a class="tarjeta" href="{{ url_for('.contable') }}" style="display:flex;justify-content:space-between;align-items:center;gap:16px;color:inherit;border-color:var(--caudal)">
+  <span><h3 style="margin:0 0 4px">Informe para la contadora</h3>
+    <span class="suave">Mensual o anual: facturación por concepto, recaudo, abonos, cartera por edades y anulaciones. En Excel o PDF.</span></span>
+  <span class="btn">Abrir</span></a>
+<div class="grid g3">
+  {% for clave, nombre in reportes.items() %}
+    <a class="tarjeta" href="{{ url_for('.ver', nombre=clave) }}" style="display:block;color:inherit"><h3>{{ nombre }}</h3><span class="suave">Abrir</span></a>
+  {% endfor %}
+</div>
+{% endblock %}

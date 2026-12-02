@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Mi contraseña{% endblock %}
+{% block contenido %}
+<h1>Cambiar mi contraseña</h1>
+<p class="sub">Mínimo 10 caracteres, con letras y números. Al cambiarla, el celular pedirá entrar de nuevo.</p>
+<form method="post" class="tarjeta" style="max-width:440px">
+  {{ csrf() }}
+  <div class="campo"><label>Contraseña actual</label><input name="actual" type="password" autocomplete="current-password" required></div>
+  <div class="campo"><label>Contraseña nueva</label><input name="nueva" type="password" autocomplete="new-password" minlength="10" required></div>
+  <div class="campo"><label>Repita la contraseña nueva</label><input name="nueva2" type="password" autocomplete="new-password" minlength="10" required></div>
+  <button class="btn">Cambiar contraseña</button>
+</form>
+{% endblock %}

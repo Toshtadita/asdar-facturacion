@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Error {{ error.code }} · ASDAR</title><script nonce="{{ csp_nonce() }}">try { if (localStorage.getItem('asdar-tema') === 'oscuro') document.documentElement.dataset.tema = 'oscuro'; } catch (e) {}</script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='marca/simbolo_64.png') }}"></head>
+<body class="error-pagina"><div class="tarjeta">
+  <img src="{{ url_for('static', filename='marca/simbolo_192.png') }}" alt="">
+  <h1>{{ {400: 'Solicitud no válida', 403: 'Sin permiso', 404: 'Página no encontrada', 413: 'Archivo demasiado grande', 429: 'Demasiados intentos'}.get(error.code, 'Algo salió mal') }}</h1>
+  <p class="sub">{% if error.code == 403 %}Su usuario no tiene permiso para esta pantalla.{% elif error.code == 404 %}La dirección no existe o el registro fue borrado.{% else %}{{ error.description }}{% endif %}</p>
+  <a class="btn" href="{{ url_for('inicio.tablero') }}">Volver al tablero</a>
+</div></body></html>

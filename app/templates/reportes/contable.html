@@ -1,0 +1,81 @@
+{% extends 'base.html' %}
+{% block titulo %}Informe contable · {{ inf.titulo }}{% endblock %}
+{% block contenido %}
+{% set mov = inf.movimiento %}
+<div class="barra">
+  <div><h1>Informe para la contadora · {{ inf.titulo }}</h1>
+    <p class="sub">Del {{ inf.desde|fecha }} al {{ inf.hasta|fecha }}. Facturación, recaudo y cartera, con la cuenta que cuadra:
+      cartera al inicio + facturado − recaudo aplicado = cartera al cierre.</p></div>
+  <div class="acciones no-imprimir">
+    <a class="btn" href="{{ request.full_path }}{{ '&' if '?' in request.full_path else '?' }}excel=1">Descargar en Excel</a>
+    <button class="btn sec" type="button" data-imprimir>Imprimir o guardar PDF</button>
+  </div>
+</div>
+
+<div class="tarjeta no-imprimir" style="padding:14px 18px">
+  <div class="en-linea">
+    <div class="pestanas" style="margin:0">
+      <a href="?tipo=mes&mes={{ mes }}" class="{{ 'activo' if tipo != 'anio' }}">Mensual</a>
+      <a href="?tipo=anio&anio={{ anio }}" class="{{ 'activo' if tipo == 'anio' }}">Anual</a>
+    </div>
+    {% if tipo == 'anio' %}
+      <form method="get" class="en-linea"><input type="hidden" name="tipo" value="anio">
+        <div class="campo"><select name="anio" data-autoenviar>{% for a in anios %}<option {{ 'selected' if a == anio }}>{{ a }}</option>{% endfor %}</select></div></form>
+    {% else %}
+      <form method="get" class="en-linea"><input type="hidden" name="tipo" value="mes">
+        <div class="campo"><input type="month" name="mes" value="{{ mes }}"></div><button class="btn sec">Ver</button></form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="cifras">
+  <div class="kpi"><div class="t">Cartera al inicio</div><div class="v">{{ mov.cartera_inicio|pesos }}</div></div>
+  <div class="kpi"><div class="t">+ Facturado</div><div class="v">{{ mov.facturado|pesos }}</div><div class="n">{{ inf.facturacion.facturas|numero }} facturas · {{ inf.facturacion.m3|numero }} m³</div></div>
+  <div class="kpi bien"><div class="t">− Recaudo aplicado</div><div class="v">{{ mov.aplicado|pesos }}</div><div class="n">Recaudado en caja: {{ mov.recaudado|pesos }}</div></div>
+  <div class="kpi {{ 'alerta' if mov.cartera_cierre > 0 }}"><div class="t">= Cartera al cierre</div><div class="v">{{ mov.cartera_cierre|pesos }}</div><div class="n">Saldos a favor: {{ mov.favor_cierre|pesos }}</div></div>
+</div>
+
+<div class="grid g2">
+  <div class="tarjeta tabla-cont"><table>
+    <thead><tr><th>Facturado por concepto</th><th class="num">Valor</th></tr></thead><tbody>
+    {% for c in inf.conceptos %}<tr><td>{{ c.concepto }}</td><td class="num">{{ c.valor|pesos }}</td></tr>
+    {% else %}<tr><td colspan="2" class="vacio">No hubo facturación en este periodo.</td></tr>{% endfor %}
+    </tbody><tfoot><tr><td>Total facturado</td><td class="num">{{ inf.conceptos|sum(attribute='valor')|pesos }}</td></tr></tfoot></table></div>
+
+  <div class="tarjeta tabla-cont"><table>
+    <thead><tr><th>Recaudo por medio de pago</th><th class="num">Pagos</th><th class="num">Valor</th></tr></thead><tbody>
+    {% for m in inf.medios %}<tr><td>{{ m.medio }}</td><td class="num">{{ m.pagos }}</td><td class="num">{{ m.valor|pesos }}</td></tr>
+    {% else %}<tr><td colspan="3" class="vacio">No hubo pagos en este periodo.</td></tr>{% endfor %}
+    <tr><td><span class="etq ambar">Abonos</span></td><td class="num">{{ inf.tipos.abonos|int }}</td><td class="num">{{ inf.tipos.valor_abonos|pesos }}</td></tr>
+    <tr><td><span class="etq verde">Pagos totales y anticipos</span></td><td class="num">{{ inf.tipos.totales|int }}</td><td class="num">{{ inf.tipos.valor_totales|pesos }}</td></tr>
+    </tbody><tfoot><tr><td>Total recaudado</td><td class="num">{{ inf.medios|sum(attribute='pagos') }}</td><td class="num">{{ inf.medios|sum(attribute='valor')|pesos }}</td></tr></tfoot></table></div>
+
+  <div class="tarjeta tabla-cont"><table>
+    <thead><tr><th>Facturado por clase de uso</th><th class="num">Facturas</th><th class="num">m³</th><th class="num">Valor</th></tr></thead><tbody>
+    {% for c in inf.clases %}<tr><td>{{ c.clase }}</td><td class="num">{{ c.facturas }}</td><td class="num">{{ c.m3|numero }}</td><td class="num">{{ c.valor|pesos }}</td></tr>{% endfor %}
+    </tbody></table></div>
+
+  <div class="tarjeta tabla-cont"><table>
+    <thead><tr><th>Cartera por edades al {{ inf.hasta|fecha }}</th><th class="num">Facturas</th><th class="num">Valor</th></tr></thead><tbody>
+    {% for e in inf.edades %}<tr><td>{{ e.rango }}</td><td class="num">{{ e.facturas }}</td><td class="num {{ 'rojo-t' if e.rango == 'Más de 90 días' and e.valor > 0 }}">{{ e.valor|pesos }}</td></tr>{% endfor %}
+    </tbody><tfoot><tr><td>Total</td><td class="num">{{ inf.edades|sum(attribute='facturas') }}</td><td class="num">{{ inf.edades|sum(attribute='valor')|pesos }}</td></tr></tfoot></table></div>
+</div>
+
+{% if inf.tipo == 'anio' %}
+<h2>Mes a mes</h2>
+<div class="tarjeta tabla-cont"><table>
+  <thead><tr><th>Mes</th><th class="num">Facturas</th><th class="num">m³</th><th class="num">Cartera inicio</th><th class="num">Facturado</th><th class="num">Recaudado</th><th class="num">Cartera cierre</th></tr></thead><tbody>
+  {% for m in inf.meses %}<tr><td>{{ m.mes }}</td><td class="num">{{ m.facturas }}</td><td class="num">{{ m.m3|numero }}</td><td class="num">{{ m.cartera_inicio|pesos }}</td><td class="num">{{ m.facturado|pesos }}</td><td class="num">{{ m.recaudado|pesos }}</td><td class="num">{{ m.cartera_cierre|pesos }}</td></tr>{% endfor %}
+  </tbody><tfoot><tr><td>Total</td><td class="num">{{ inf.meses|sum(attribute='facturas') }}</td><td class="num">{{ inf.meses|sum(attribute='m3')|numero }}</td><td></td><td class="num">{{ inf.meses|sum(attribute='facturado')|pesos }}</td><td class="num">{{ inf.meses|sum(attribute='recaudado')|pesos }}</td><td></td></tr></tfoot></table></div>
+{% endif %}
+
+<div class="grid g2" style="margin-top:18px">
+  <div class="tarjeta"><h3>Numeración usada</h3>
+    <p style="margin:0">Facturas: <b>{{ inf.facturacion.desde_numero or '—' }}</b> a <b>{{ inf.facturacion.hasta_numero or '—' }}</b><br>
+      Recibos de caja: <b>{{ inf.recibos.desde_numero or '—' }}</b> a <b>{{ inf.recibos.hasta_numero or '—' }}</b></p></div>
+  <div class="tarjeta"><h3>Anulaciones</h3>
+    <p style="margin:0">{{ inf.facturas_anuladas|length }} facturas anuladas ({{ inf.facturas_anuladas|sum(attribute='total_periodo')|pesos }})
+      · {{ inf.pagos_anulados|length }} recibos anulados ({{ inf.pagos_anulados|sum(attribute='valor')|pesos }}).
+      <span class="suave">No suman en los totales; el detalle con el motivo está en el Excel.</span></p></div>
+</div>
+{% endblock %}

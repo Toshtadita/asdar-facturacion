@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% block titulo %}Caja{% endblock %}
+{% block contenido %}
+<h1>Caja</h1>
+<p class="sub">Busque al usuario por código del predio, número de factura, documento o nombre.</p>
+<form class="tarjeta en-linea" method="get">
+  <div class="campo" style="flex:1"><label>Buscar</label><input name="q" value="{{ q }}" autofocus placeholder="Ej. 0001, 42636, 1000000001 o Ana"></div>
+  <button class="btn grande">Buscar</button>
+</form>
+{% if q %}
+<div class="tarjeta tabla-cont" style="padding:0">
+<table><thead><tr><th>Código</th><th>Suscriptor</th><th>Dirección</th><th class="num">Deuda</th><th></th></tr></thead><tbody>
+{% for r in resultados %}
+  <tr><td><b>{{ r.codigo }}</b></td><td>{{ r.nombre }}</td><td>{{ r.direccion }}</td><td class="num">{{ r.deuda|pesos }}</td>
+    <td><a class="btn peq" href="{{ url_for('.cobrar', predio_id=r.id) }}">Cobrar</a></td></tr>
+{% else %}<tr><td colspan="5" class="vacio">No se encontró nada con "{{ q }}".</td></tr>{% endfor %}
+</tbody></table>
+</div>
+{% endif %}
+<div class="tarjeta">
+  <div class="barra" style="margin:0"><h3>Pagos de hoy</h3><span><span class="suave">{{ del_dia|selectattr('estado','equalto','aplicado')|list|length }} pagos · {{ abonos_dia }} abonos</span> &nbsp; <b>Total: {{ total_dia|pesos }}</b></span></div>
+  <table><thead><tr><th>Recibo</th><th>Predio</th><th>Suscriptor</th><th>Tipo</th><th>Medio</th><th class="num">Valor</th><th class="num">Queda debiendo</th></tr></thead><tbody>
+  {% for p in del_dia %}
+    <tr><td><a href="{{ url_for('.recibo', pago_id=p.id) }}">{{ p.numero_recibo }}</a>{% if p.estado == 'anulado' %} <span class="etq rojo">Anulado</span>{% endif %}</td>
+      <td>{{ p.codigo }}</td><td>{{ p.nombre }}</td>
+      <td>{% if p.tipo %}<span class="etq {{ {'abono':'ambar','total':'verde','anticipado':'azul'}[p.tipo] }}">{{ tipos[p.tipo] }}</span>{% endif %}</td>
+      <td>{{ medios.get(p.medio, p.medio) }}</td><td class="num">{{ p.valor|pesos }}</td>
+      <td class="num">{{ p.deuda_despues|pesos if p.deuda_despues is not none else '' }}</td></tr>
+  {% else %}<tr><td colspan="7" class="vacio">Todavía no hay pagos hoy.</td></tr>{% endfor %}
+  </tbody></table>
+</div>
+{% endblock %}

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#002058">
+  <title>ASDAR Lecturas</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="simbolo.png">
+  <link rel="apple-touch-icon" href="icono-192.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <div class="marca"><img class="logo" src="simbolo.png" alt=""><div><b>ASDAR Lecturas</b><small id="subtitulo">Toma de lecturas</small></div></div>
+    <div id="red" class="red">●</div>
+  </header>
+
+  <!-- Inicio de sesión -->
+  <section id="v-login" class="vista">
+    <div class="caja">
+      <h1>Entrar</h1>
+      <p class="suave">Use el usuario y la contraseña que le dio la oficina. Solo se necesita internet la primera vez.</p>
+      <label>Usuario<input id="l-usuario" autocomplete="username" autocapitalize="none"></label>
+      <label>Contraseña<input id="l-clave" type="password" autocomplete="current-password"></label>
+      <button id="b-entrar" class="btn">Entrar</button>
+      <p id="l-error" class="error"></p>
+    </div>
+  </section>
+
+  <!-- Lista de la ruta -->
+  <section id="v-lista" class="vista" hidden>
+    <div class="resumen">
+      <div><b id="r-periodo">—</b><small id="r-descarga"></small></div>
+      <div class="progreso"><div id="r-barra"></div></div>
+      <div class="cifras"><span id="r-hechas">0</span> de <span id="r-total">0</span> · <span id="r-pend">0</span> sin enviar</div>
+    </div>
+    <div class="acciones">
+      <button id="b-descargar" class="btn sec">⟳ Descargar ruta</button>
+      <button id="b-enviar" class="btn verde">↑ Enviar lecturas</button>
+    </div>
+    <div class="filtros">
+      <select id="f-ruta"></select>
+      <select id="f-estado"><option value="faltan">Faltan</option><option value="hechas">Tomadas</option><option value="todas">Todas</option></select>
+    </div>
+    <input id="f-buscar" type="search" placeholder="Buscar código, nombre, dirección o medidor">
+    <ul id="lista" class="lista"></ul>
+    <p class="pie"><a href="#" id="b-salir">Cerrar sesión</a></p>
+  </section>
+
+  <!-- Detalle de un predio -->
+  <section id="v-detalle" class="vista" hidden>
+    <button id="b-volver" class="btn sec chico">← Volver</button>
+    <div class="caja">
+      <div class="etq" id="d-ruta"></div>
+      <h1 id="d-nombre"></h1>
+      <p class="suave" id="d-direccion"></p>
+      <div class="datos">
+        <div><small>Código</small><b id="d-codigo"></b></div>
+        <div><small>Medidor</small><b id="d-medidor"></b></div>
+        <div><small>Anterior</small><b id="d-anterior"></b></div>
+        <div><small>Promedio</small><b id="d-promedio"></b></div>
+      </div>
+      <div id="d-bloqueo" class="bloqueo" hidden>
+        <p id="d-bloqueo-texto"></p>
+        <button id="b-editar" class="btn sec" type="button">✏️ Editar lectura</button>
+      </div>
+      <label>Lectura actual (m³)
+        <input id="d-actual" type="number" inputmode="numeric" min="0" placeholder="Escriba los números negros del medidor">
+      </label>
+      <div id="d-consumo" class="consumo"></div>
+      <label>Novedad
+        <select id="d-novedad">
+          <option value="ninguna">Sin novedad</option>
+          <option value="predio_cerrado">Predio cerrado</option>
+          <option value="medidor_danado">Medidor dañado</option>
+          <option value="medidor_tapado">Medidor tapado</option>
+          <option value="sin_acceso">Sin acceso (perro, reja…)</option>
+          <option value="fuga_visible">Fuga visible</option>
+          <option value="otra">Otra</option>
+        </select>
+      </label>
+      <label>Observación<input id="d-obs" maxlength="300" placeholder="Opcional"></label>
+      <label id="d-motivo-caja" hidden>Motivo de la corrección
+        <input id="d-motivo" maxlength="200" placeholder="Ej. Leí mal un número">
+      </label>
+      <label class="foto">
+        <input id="d-foto" type="file" accept="image/*" capture="environment" hidden>
+        <span class="btn sec" id="b-foto">📷 Tomar foto del medidor</span>
+        <img id="d-prev" alt="" hidden>
+      </label>
+      <p id="d-gps" class="suave chico"></p>
+      <button id="b-guardar" class="btn verde grande">Guardar lectura</button>
+      <p id="d-error" class="error"></p>
+    </div>
+  </section>
+
+  <div id="aviso" class="aviso" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

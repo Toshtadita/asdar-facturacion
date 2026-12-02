@@ -1,0 +1,16 @@
+{
+  "name": "ASDAR Lecturas",
+  "short_name": "Lecturas",
+  "description": "Toma de lecturas de medidores de agua - ASDAR",
+  "start_url": "/app-lecturas/",
+  "scope": "/app-lecturas/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eef3f7",
+  "theme_color": "#002058",
+  "lang": "es-CO",
+  "icons": [
+    { "src": "icono-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icono-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

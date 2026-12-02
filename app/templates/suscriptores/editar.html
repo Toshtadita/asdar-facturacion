@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Editar predio {{ p.codigo }}{% endblock %}
+{% block contenido %}
+<h1>Editar predio {{ p.codigo }}</h1>
+<p class="sub">Los cambios no modifican las facturas ya emitidas (cada factura guarda los datos con que salió).</p>
+<form method="post">
+  {{ csrf() }}
+  <div class="tarjeta">
+    <h3>Suscriptor</h3>
+    <div class="fila">
+      <div class="campo"><label>Tipo de documento</label><select name="tipo_documento">{% for t in tipos_doc %}<option {{ 'selected' if p.tipo_documento == t }}>{{ t }}</option>{% endfor %}</select></div>
+      <div class="campo"><label>Número de documento</label><input name="numero_documento" value="{{ p.numero_documento }}" required></div>
+      <div class="campo" style="grid-column: span 2"><label>Nombre</label><input name="nombre" value="{{ p.nombre }}" required></div>
+      <div class="campo"><label>Teléfono</label><input name="telefono" value="{{ p.telefono or '' }}"></div>
+      <div class="campo"><label>Correo</label><input name="correo" type="email" value="{{ p.correo or '' }}"></div>
+    </div>
+  </div>
+  <div class="tarjeta">
+    <h3>Predio</h3>
+    <div class="fila">
+      <div class="campo"><label>Código</label><input name="codigo" value="{{ p.codigo }}" required></div>
+      <div class="campo" style="grid-column: span 2"><label>Dirección</label><input name="direccion" value="{{ p.direccion }}" required></div>
+      <div class="campo"><label>Clase de uso</label><select name="clase_uso_id">{% for c in clases %}<option value="{{ c.id }}" {{ 'selected' if p.clase_uso_id|string == c.id|string }}>{{ c.descripcion }}</option>{% endfor %}</select></div>
+      <div class="campo"><label>Ruta</label><select name="ruta_id">{% for r in rutas %}<option value="{{ r.id }}" {{ 'selected' if p.ruta_id|string == r.id|string }}>{{ r.nombre }}</option>{% endfor %}</select></div>
+      <div class="campo"><label>Orden en la ruta</label><input name="orden_ruta" type="number" min="1" value="{{ p.orden_ruta }}"></div>
+      <div class="campo"><label>Estado</label><select name="estado">{% for e in ['activo','suspendido','retirado'] %}<option value="{{ e }}" {{ 'selected' if p.estado == e }}>{{ e|capitalize }}</option>{% endfor %}</select><div class="ayuda">"Retirado" deja de facturarse.</div></div>
+    </div>
+  </div>
+  <button class="btn grande">Guardar cambios</button>
+  <a class="btn sec grande" href="{{ url_for('.ver_predio', predio_id=p.id) }}">Cancelar</a>
+</form>
+{% endblock %}

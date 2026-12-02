@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Tarifas{% endblock %}
+{% block contenido %}
+<h1>Tarifas</h1>
+<p class="sub">Cada tarifa rige desde su fecha. Para subir precios, cree una <b>nueva</b> tarifa con la fecha de inicio: las facturas viejas conservan su precio.</p>
+
+<div class="tarjeta tabla-cont" style="padding:0">
+<table>
+  <thead><tr><th>Clase de uso</th><th>Vigente desde</th><th class="num">Cargo fijo</th><th class="num">Básico</th><th class="num">$ m³ básico</th><th class="num">Complementario</th><th class="num">$ m³ compl.</th><th class="num">$ m³ suntuario</th><th></th></tr></thead>
+  <tbody>
+  {% for t in tarifas %}
+    <tr>
+      <td>{{ t.clase }} {% if t.actual %}<span class="etq verde">Actual</span>{% endif %}</td>
+      <td>{{ t.vigente_desde|fecha }}</td>
+      <td class="num">{{ t.cargo_fijo|pesos }}</td>
+      <td class="num">0 – {{ t.limite_basico_m3 }} m³</td>
+      <td class="num">{{ t.valor_m3_basico|pesos }}</td>
+      <td class="num">{{ t.limite_basico_m3 + 1 }} – {{ t.limite_complementario_m3 }} m³</td>
+      <td class="num">{{ t.valor_m3_complementario|pesos }}</td>
+      <td class="num">{{ t.valor_m3_suntuario|pesos }}</td>
+      <td>{% if g.usuario.rol == 'admin' %}<form method="post" action="{{ url_for('.eliminar', tarifa_id=t.id) }}" data-confirmar="¿Eliminar esta tarifa?">{{ csrf() }}<button class="btn rojo peq">Eliminar</button></form>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<div class="grid g2">
+  <div class="tarjeta">
+    <h3>Simulador: ¿cuánto paga un usuario?</h3>
+    <form method="get" class="en-linea">
+      <div class="campo"><label>Tarifa</label><select name="tarifa">{% for t in tarifas if t.actual %}<option value="{{ t.id }}" {{ 'selected' if simulacion and simulacion.tarifa.id == t.id }}>{{ t.clase }}</option>{% endfor %}</select></div>
+      <div class="campo"><label>Consumo (m³)</label><input name="m3" type="number" min="0" value="{{ simulacion.m3 if simulacion else 20 }}" style="width:110px"></div>
+      <button class="btn">Calcular</button>
+    </form>
+    {% if simulacion %}
+      <table style="margin-top:12px"><tbody>
+        {% for r in simulacion.renglones %}<tr><td>{{ r.descripcion }}</td><td class="suave">{% if r.concepto != 'cargo_fijo' %}{{ r.cantidad|int }} m³ × {{ r.valor_unitario|pesos }}{% endif %}</td><td class="num">{{ r.valor|pesos }}</td></tr>{% endfor %}
+      </tbody><tfoot><tr><td colspan="2">Total del mes</td><td class="num">{{ simulacion.total|pesos }}</td></tr></tfoot></table>
+    {% endif %}
+  </div>
+  {% if g.usuario.rol == 'admin' %}
+  <div class="tarjeta">
+    <h3>Nueva tarifa</h3>
+    <form method="post" action="{{ url_for('.nueva') }}">
+      {{ csrf() }}
+      <div class="fila">
+        <div class="campo"><label>Clase de uso</label><select name="clase_uso_id">{% for c in clases %}<option value="{{ c.id }}">{{ c.descripcion }}</option>{% endfor %}</select></div>
+        <div class="campo"><label>Vigente desde</label><input type="date" name="vigente_desde" required></div>
+        <div class="campo"><label>Cargo fijo</label><input name="cargo_fijo" inputmode="numeric" required></div>
+        <div class="campo"><label>Límite básico (m³)</label><input name="limite_basico_m3" type="number" value="20" required></div>
+        <div class="campo"><label>Límite complementario (m³)</label><input name="limite_complementario_m3" type="number" value="40" required></div>
+        <div class="campo"><label>$ m³ básico</label><input name="valor_m3_basico" inputmode="numeric" required></div>
+        <div class="campo"><label>$ m³ complementario</label><input name="valor_m3_complementario" inputmode="numeric" required></div>
+        <div class="campo"><label>$ m³ suntuario</label><input name="valor_m3_suntuario" inputmode="numeric" required></div>
+      </div>
+      <button class="btn">Guardar tarifa</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+<div class="tarjeta" style="margin-top:18px">
+  <div class="barra" style="margin-bottom:8px;align-items:center"><h3 style="margin:0">Cobro del medidor</h3>
+    <a href="{{ url_for('medidores.lista') }}">Ver todos los medidores</a></div>
+  <p class="suave" style="margin-top:0">Cuando se instala un medidor, el suscriptor lo paga en cuotas mensuales que salen en la factura junto con el consumo de agua (concepto "Cuota medidor").</p>
+  {% if g.usuario.rol == 'admin' %}
+  <form method="post" action="{{ url_for('configuracion.guardar_parametros') }}" class="en-linea">{{ csrf() }}
+    <input type="hidden" name="volver" value="{{ request.path }}">
+    <div class="campo"><label>Valor del medidor ($)</label><input name="p_valor_medidor" type="number" min="0" step="100" value="{{ P.valor_medidor }}"></div>
+    <div class="campo"><label>Plazos permitidos (meses)</label><input name="p_cuotas_medidor" value="{{ P.cuotas_medidor }}" placeholder="6,12"></div>
+    <button class="btn sec">Guardar</button>
+  </form>
+  {% else %}
+  <p>Valor: <b>{{ P.valor_medidor|int|pesos }}</b> · Plazos: <b>{{ P.cuotas_medidor.replace(',', ' o ') }} meses</b></p>
+  {% endif %}
+</div>
+{% endblock %}

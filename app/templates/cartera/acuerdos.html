@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Acuerdos de pago{% endblock %}
+{% block contenido %}
+<h1>Acuerdos de pago</h1>
+<p class="sub">Quien tiene un acuerdo vigente no recibe cartas de cobro. El acuerdo pasa a "cumplido" solo cuando el predio queda a paz y salvo.</p>
+<div class="pestanas">
+  {% for e, n in [('vigente','Vigentes'),('cumplido','Cumplidos'),('incumplido','Incumplidos'),('anulado','Anulados'),('todos','Todos')] %}
+    <a href="?estado={{ e }}" class="{{ 'activo' if estado == e }}">{{ n }}</a>{% endfor %}
+</div>
+<div class="tarjeta tabla-cont" style="padding:0">
+<table>
+  <thead><tr><th>Fecha</th><th>Predio</th><th>Suscriptor</th><th class="num">Deuda acordada</th><th class="num">Cuotas</th><th class="num">Valor cuota</th><th class="num">Deuda hoy</th><th>Estado</th><th></th></tr></thead>
+  <tbody>
+  {% for a in filas %}
+    <tr><td>{{ a.fecha|fecha }}</td><td><a href="{{ url_for('suscriptores.ver_predio', predio_id=a.predio_id) }}">{{ a.codigo }}</a></td>
+      <td>{{ a.nombre }}{% if a.observacion %}<div class="suave" style="font-size:.78rem">{{ a.observacion }}</div>{% endif %}</td>
+      <td class="num">{{ a.deuda_acordada|pesos }}</td><td class="num">{{ a.numero_cuotas }}</td><td class="num">{{ a.valor_cuota|pesos }}</td>
+      <td class="num">{{ a.deuda_actual|pesos }}</td><td><span class="etq">{{ a.estado }}</span></td>
+      <td>{% if a.estado == 'vigente' %}<form method="post" action="{{ url_for('.estado_acuerdo', acuerdo_id=a.id) }}" class="en-linea" style="flex-wrap:nowrap">{{ csrf() }}
+        <select name="estado" style="width:auto"><option value="incumplido">Incumplido</option><option value="cumplido">Cumplido</option><option value="anulado">Anular</option></select>
+        <button class="btn sec peq">Cambiar</button></form>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="9" class="vacio">No hay acuerdos en este estado.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

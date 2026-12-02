@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import paginacion %}
+{% block titulo %}Suscriptores{% endblock %}
+{% block contenido %}
+<div class="barra">
+  <div><h1>Suscriptores y predios</h1><p class="sub">{{ total|numero }} predios{% if q %} que coinciden con "{{ q }}"{% endif %}</p></div>
+  <div class="acciones"><a class="btn" href="{{ url_for('.nuevo') }}">+ Nuevo predio</a></div>
+</div>
+<form class="tarjeta en-linea" method="get">
+  <div class="campo" style="flex:1;min-width:240px"><label>Buscar</label><input name="q" value="{{ q }}" placeholder="Nombre, documento, código, dirección o medidor" autofocus></div>
+  <div class="campo"><label>Ruta</label><select name="ruta"><option value="">Todas</option>{% for r in rutas %}<option value="{{ r.id }}" {{ 'selected' if ruta == r.id }}>{{ r.nombre }}</option>{% endfor %}</select></div>
+  <button class="btn">Buscar</button>
+</form>
+<div class="tarjeta tabla-cont" style="padding:0">
+<table>
+  <thead><tr><th>Código</th><th>Suscriptor</th><th>Dirección</th><th>Ruta</th><th>Clase</th><th>Medidor</th><th>Estado</th><th class="num">Deuda</th></tr></thead>
+  <tbody>
+  {% for p in filas %}
+    <tr>
+      <td><a href="{{ url_for('.ver_predio', predio_id=p.id) }}"><b>{{ p.codigo }}</b></a></td>
+      <td>{{ p.nombre }}<div class="suave" style="font-size:.8rem">{{ p.tipo_documento }} {{ p.numero_documento }}</div></td>
+      <td>{{ p.direccion }}</td>
+      <td>{{ p.ruta }} <span class="suave">#{{ p.orden_ruta }}</span></td>
+      <td>{{ p.clase }}</td>
+      <td>{{ p.numero_serie or '—' }}</td>
+      <td>{% if p.estado == 'activo' %}<span class="etq verde">Activo</span>{% elif p.estado == 'suspendido' %}<span class="etq ambar">Suspendido</span>{% else %}<span class="etq">Retirado</span>{% endif %}</td>
+      <td class="num {{ 'rojo-t' if p.vencidas >= 3 }}">{{ p.deuda|pesos }}{% if p.vencidas %}<div class="suave" style="font-size:.75rem">{{ p.vencidas }} vencidas</div>{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="vacio">No hay predios. <a href="{{ url_for('.nuevo') }}">Cree el primero</a>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{{ paginacion(pagina, paginas) }}
+{% endblock %}

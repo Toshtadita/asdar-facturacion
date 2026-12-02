@@ -1,0 +1,88 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf, estado_lectura %}
+{% block titulo %}Lecturas {{ pe.periodo }}{% endblock %}
+{% block contenido %}
+{% set editable = pe.estado == 'abierto' and g.usuario.rol in ('admin', 'facturacion') %}
+<div class="barra">
+  <div><h1>Lecturas · {{ pe.periodo|periodo }}</h1>
+    <p class="sub">{{ pe.ciclo }} · lectura del {{ pe.fecha_lectura|fecha }} ·
+      {% if pe.estado == 'abierto' %}<span class="etq azul">Abierto</span>{% else %}<span class="etq verde">Liquidado</span>{% endif %}</p></div>
+  <div class="acciones">
+    <a class="btn sec" href="{{ url_for('.planilla', periodo_id=pe.id) }}" target="_blank">Planilla en papel</a>
+    {% if editable %}
+      <form method="post" action="{{ url_for('.aprobar_todas', periodo_id=pe.id) }}">{{ csrf() }}<button class="btn sec">Aprobar las que no tienen alerta</button></form>
+      <a class="btn" href="{{ url_for('facturacion.prefacturacion', periodo_id=pe.id) }}">Pre-facturación</a>
+      <a class="btn verde" href="{{ url_for('facturacion.liquidar', periodo_id=pe.id) }}">Liquidar periodo</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid g4" style="margin-bottom:14px">
+  <div class="kpi"><div class="t">Pendientes</div><div class="v">{{ resumen.pendientes or 0 }}</div><div class="n">de {{ resumen.total }}</div></div>
+  <div class="kpi"><div class="t">Registradas</div><div class="v">{{ resumen.registradas or 0 }}</div></div>
+  <div class="kpi {{ 'alerta' if resumen.con_alerta }}"><div class="t">Por revisar</div><div class="v">{{ resumen.con_alerta or 0 }}</div></div>
+  <div class="kpi bien"><div class="t">Aprobadas</div><div class="v">{{ resumen.aprobadas or 0 }}</div></div>
+</div>
+
+<div class="en-linea" style="justify-content:space-between;margin-bottom:6px">
+  <div class="pestanas">
+    {% for clave, nombre in [('todas','Todas'),('alertas','Por revisar'),('pendiente','Pendientes'),('registrada','Registradas'),('aprobada','Aprobadas')] %}
+      <a href="?ver={{ clave }}{% if ruta %}&ruta={{ ruta }}{% endif %}" class="{{ 'activo' if filtro == clave }}">{{ nombre }}</a>
+    {% endfor %}
+  </div>
+  <div class="pestanas">
+    <a href="?ver={{ filtro }}" class="{{ 'activo' if not ruta }}">Todas las rutas</a>
+    {% for r in rutas %}<a href="?ver={{ filtro }}&ruta={{ r.id }}" class="{{ 'activo' if ruta == r.id }}">{{ r.nombre }}</a>{% endfor %}
+  </div>
+</div>
+
+<div class="tarjeta tabla-cont" style="padding:0">
+<table>
+  <thead><tr><th>Ruta</th><th>Predio</th><th>Medidor</th><th class="num">Anterior</th><th class="num">Actual</th><th class="num">Consumo</th><th class="num">Prom.</th><th>Novedad / alerta</th><th>Foto</th><th>Estado</th><th></th></tr></thead>
+  <tbody>
+  {% for l in lecturas %}
+    <tr id="l{{ l.id }}">
+      <td>{{ l.ruta }} <span class="suave">#{{ l.orden_ruta }}</span></td>
+      <td><a href="{{ url_for('suscriptores.ver_predio', predio_id=l.predio_id) }}"><b>{{ l.codigo }}</b></a> {{ l.nombre }}<div class="suave" style="font-size:.78rem">{{ l.direccion }}</div></td>
+      <td>{{ l.numero_serie }}</td>
+      <td class="num">{{ l.lectura_anterior }}</td>
+      {% if editable and l.estado != 'aprobada' %}
+        <td colspan="2">
+          <form method="post" action="{{ url_for('.registrar') }}" class="en-linea" style="flex-wrap:nowrap">
+            {{ csrf() }}<input type="hidden" name="lectura_id" value="{{ l.id }}">
+            <input name="lectura_actual" type="number" min="0" value="{{ l.lectura_actual if l.lectura_actual is not none }}" style="width:90px" placeholder="m³">
+            <select name="novedad" style="width:130px">{% for k, v in novedades.items() %}<option value="{{ k }}" {{ 'selected' if l.novedad == k }}>{{ v }}</option>{% endfor %}</select>
+            <input type="hidden" name="aprobar" value="1">
+            <button class="btn peq" title="Guardar y aprobar si no hay alerta">✓</button>
+          </form>
+          {% if l.consumo is not none %}<div class="suave" style="font-size:.78rem">Consumo: <b>{{ l.consumo }} m³</b></div>{% endif %}
+        </td>
+      {% else %}
+        <td class="num">{{ l.lectura_actual if l.lectura_actual is not none else '—' }}</td>
+        <td class="num"><b>{{ l.consumo_facturado if l.consumo_facturado is not none else (l.consumo if l.consumo is not none else '—') }}</b>{% if l.metodo and l.metodo != 'medido' %}<div class="suave" style="font-size:.75rem">{{ l.metodo }}</div>{% endif %}</td>
+      {% endif %}
+      <td class="num suave">{{ l.promedio }}</td>
+      <td>{% if l.novedad != 'ninguna' %}<span class="etq ambar">{{ novedades[l.novedad] }}</span>{% endif %}
+          {% if l.alerta %}<div class="rojo-t" style="font-size:.8rem">{{ l.alerta }}</div>{% endif %}
+          {% if l.observacion %}<div class="suave" style="font-size:.78rem">{{ l.observacion }}</div>{% endif %}
+          {% if l.correcciones %}<div style="margin-top:2px"><span class="etq ambar" title="{{ l.motivo_correccion }}">Corregida{% if l.valor_original is not none %} (antes {{ l.valor_original }}){% endif %}</span>
+            <div class="suave" style="font-size:.75rem">{{ l.motivo_correccion }}</div></div>{% endif %}
+          {% if l.lector %}<div class="suave" style="font-size:.72rem">{{ l.lector }} · {{ l.origen }} · {{ l.tomada_en|fecha }}{% if l.latitud %} · <a href="https://www.google.com/maps?q={{ l.latitud }},{{ l.longitud }}" target="_blank">mapa</a>{% endif %}</div>{% endif %}</td>
+      <td>{% if l.foto %}<a href="{{ url_for('.foto', lectura_id=l.id) }}" target="_blank"><img class="foto-mini" src="{{ url_for('.foto', lectura_id=l.id) }}" alt="Foto del medidor" loading="lazy"></a>{% endif %}</td>
+      <td>{{ estado_lectura(l) }}</td>
+      <td>
+        {% if editable and l.estado == 'registrada' %}
+          <form method="post" action="{{ url_for('.aprobar', lectura_id=l.id) }}" class="en-linea" style="flex-wrap:nowrap">{{ csrf() }}
+            <input name="consumo_ajustado" type="number" min="0" placeholder="Ajuste" style="width:76px" title="Opcional: m³ a facturar si la lectura está mal">
+            <button class="btn verde peq">Aprobar</button></form>
+        {% elif editable and l.estado == 'pendiente' %}
+          <span class="suave" style="font-size:.78rem">Sin tomar</span>
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}<tr><td colspan="11" class="vacio">No hay lecturas con este filtro.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="suave" style="font-size:.82rem">Sin lectura (predio cerrado, sin acceso…) se factura por el <b>promedio</b> de los últimos 6 meses. Si la lectura es menor que la anterior, corríjala o escriba el consumo a facturar en "Ajuste".</p>
+{% endblock %}

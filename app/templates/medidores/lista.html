@@ -1,0 +1,68 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import paginacion %}
+{% block titulo %}Medidores{% endblock %}
+{% block contenido %}
+<div class="barra">
+  <div><h1>Medidores</h1>
+    <p class="sub">Todos los medidores del acueducto: dónde están, cuándo se instalaron y cómo va el cobro de cada uno.
+      El medidor se cobra en {{ (P.cuotas_medidor or '6,12').replace(',', ' o ') }} cuotas{% if P.valor_medidor and P.valor_medidor != '0' %} de un valor de {{ P.valor_medidor|int|pesos }}{% endif %}.</p></div>
+  <form class="en-linea" method="get">
+    <input type="hidden" name="ver" value="{{ ver }}">
+    <div class="campo"><input name="q" value="{{ q }}" placeholder="Serie, nombre, código o dirección" style="min-width:260px"></div>
+    <button class="btn sec">Buscar</button>
+  </form>
+</div>
+
+<div class="cifras">
+  <div class="kpi"><div class="t">Medidores instalados</div><div class="v">{{ resumen.activos|numero }}</div></div>
+  <div class="kpi {{ 'alerta' if resumen.sin_medidor }}"><div class="t">Predios sin medidor</div><div class="v">{{ resumen.sin_medidor|numero }}</div></div>
+  <div class="kpi"><div class="t">Cobros en cuotas vigentes</div><div class="v">{{ resumen.cobros_vigentes|numero }}</div></div>
+  <div class="kpi"><div class="t">Falta por facturar</div><div class="v">{{ resumen.por_facturar|pesos }}</div><div class="n">en cuotas de medidores</div></div>
+</div>
+
+<div class="en-linea" style="justify-content:space-between;margin-bottom:8px">
+  <div class="pestanas">
+    {% for clave, nombre in [('activos','Instalados'),('con_cuotas','Pagando en cuotas'),('sin_cobro','Sin cobro registrado'),('retirados','Retirados'),('todos','Todos')] %}
+      <a href="?ver={{ clave }}{% if ruta %}&ruta={{ ruta }}{% endif %}" class="{{ 'activo' if ver == clave }}">{{ nombre }}</a>
+    {% endfor %}
+  </div>
+  <div class="pestanas">
+    <a href="?ver={{ ver }}" class="{{ 'activo' if not ruta }}">Todos los sectores</a>
+    {% for r in rutas %}<a href="?ver={{ ver }}&ruta={{ r.id }}" class="{{ 'activo' if ruta == r.id }}">{{ r.nombre }}</a>{% endfor %}
+  </div>
+</div>
+
+<div class="tarjeta tabla-cont">
+<table>
+  <thead><tr><th>Serie</th><th>Predio</th><th>Sector</th><th>Instalado</th><th class="num">Lectura inicial</th><th class="num">Última lectura</th><th>Estado</th><th>Cobro del medidor</th></tr></thead>
+  <tbody>
+  {% for m in medidores %}
+    {% set co = cobros.get(m.financiacion_id) %}
+    <tr>
+      <td><b>{{ m.numero_serie }}</b>{% if m.marca %}<div class="suave" style="font-size:.8rem">{{ m.marca }}</div>{% endif %}</td>
+      <td><a href="{{ url_for('suscriptores.ver_predio', predio_id=m.predio_id) }}"><b>{{ m.codigo }}</b></a> {{ m.nombre }}
+        <div class="suave" style="font-size:.8rem">{{ m.direccion }}</div></td>
+      <td>{{ m.ruta }}</td>
+      <td>{{ m.fecha_instalacion|fecha }}</td>
+      <td class="num">{{ m.lectura_inicial|numero }}</td>
+      <td class="num">{{ m.ultima_lectura|numero if m.ultima_lectura is not none else '—' }}</td>
+      <td>{% if m.fecha_retiro %}<span class="etq">Retirado {{ m.fecha_retiro|fecha }}</span>{% if m.motivo_retiro %}<div class="suave" style="font-size:.8rem">{{ m.motivo_retiro }}</div>{% endif %}
+          {% else %}<span class="etq verde">Instalado</span>{% endif %}</td>
+      <td style="min-width:170px">
+        {% if co %}
+          {% set pct = (100 * co.facturadas / co.numero_cuotas)|round|int %}
+          <div style="height:8px;background:#e6eef4;border-radius:99px;overflow:hidden"><div style="height:100%;width:{{ pct }}%;background:{{ 'var(--hoja)' if co.estado == 'terminada' else 'var(--agua)' }}"></div></div>
+          <span class="suave" style="font-size:.8rem">{% if co.estado == 'terminada' %}Pagado en {{ co.numero_cuotas }} cuotas{% else %}Cuota {{ co.facturadas }} de {{ co.numero_cuotas }} · faltan {{ co.por_facturar|pesos }}{% endif %}</span>
+        {% elif not m.fecha_retiro %}
+          <a href="{{ url_for('suscriptores.ver_predio', predio_id=m.predio_id) }}#cuotas" class="suave">Sin cobro registrado</a>
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="vacio">No hay medidores con este filtro.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{{ paginacion(pagina, paginas) }}
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block titulo %}Lecturas{% endblock %}
+{% block contenido %}
+<h1>Lecturas</h1>
+<p class="sub">Cada mes: <b>1.</b> abrir el periodo → <b>2.</b> los lectores toman las lecturas en el celular → <b>3.</b> revisar y aprobar → <b>4.</b> liquidar.</p>
+
+{% if g.usuario.rol in ('admin', 'facturacion') %}
+<div class="tarjeta">
+  <h3>Abrir periodo</h3>
+  {% for c in ciclos %}
+  <form method="post" action="{{ url_for('.abrir') }}" class="en-linea" style="margin-bottom:8px" data-confirmar="Se crearán las lecturas de todos los predios activos del ciclo. ¿Continuar?">
+    {{ csrf() }}<input type="hidden" name="ciclo_id" value="{{ c.id }}">
+    <div class="campo"><label>Ciclo</label><input value="{{ c.nombre }}" disabled></div>
+    <div class="campo"><label>Periodo (AAAA-MM)</label><input name="periodo" value="{{ sugerencias[c.id] }}" pattern="[0-9]{4}-(0[1-9]|1[0-2])" required></div>
+    <div class="campo"><label>Fecha de lectura</label><input type="date" name="fecha_lectura" value="{{ hoy.isoformat() }}" required></div>
+    <button class="btn">Abrir periodo</button>
+  </form>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="tarjeta tabla-cont" style="padding:0">
+<table>
+  <thead><tr><th>Periodo</th><th>Ciclo</th><th>Fecha de lectura</th><th class="num">Lecturas</th><th>Estado</th><th></th></tr></thead>
+  <tbody>
+  {% for pe in periodos %}
+    <tr><td><b>{{ pe.periodo|periodo }}</b></td><td>{{ pe.ciclo }}</td><td>{{ pe.fecha_lectura|fecha }}</td><td class="num">{{ pe.lecturas }}</td>
+      <td>{% if pe.estado == 'abierto' %}<span class="etq azul">Abierto</span>{% else %}<span class="etq verde">Liquidado</span>{% endif %}</td>
+      <td><a class="btn sec peq" href="{{ url_for('.periodo', periodo_id=pe.id) }}">Ver lecturas</a>
+        {% if pe.estado == 'liquidado' %}<a class="btn sec peq" href="{{ url_for('facturacion.lista', periodo=pe.id) }}">Facturas</a>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="6" class="vacio">Aún no hay periodos. Abra el primero arriba.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}
