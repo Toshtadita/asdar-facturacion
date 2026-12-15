@@ -19,9 +19,10 @@ def tablero():
     datos = {
         "predios_activos": db.valor("SELECT COUNT(*) FROM predio WHERE estado = 'activo'"),
         "suscriptores": db.valor("SELECT COUNT(*) FROM suscriptor"),
-        "recaudo_mes": db.valor("SELECT COALESCE(SUM(valor), 0) FROM pago WHERE estado = 'aplicado' AND fecha >= %s",
-                                (inicio_mes,)),
-        "pagos_mes": db.valor("SELECT COUNT(*) FROM pago WHERE estado = 'aplicado' AND fecha >= %s", (inicio_mes,)),
+        "recaudo_mes": db.valor("""SELECT COALESCE(SUM(valor), 0) FROM pago WHERE estado = 'aplicado'
+                                   AND fecha BETWEEN %s AND %s""", (inicio_mes, hoy)),
+        "pagos_mes": db.valor("SELECT COUNT(*) FROM pago WHERE estado = 'aplicado' AND fecha BETWEEN %s AND %s",
+                              (inicio_mes, hoy)),
         "cartera": db.valor("SELECT COALESCE(SUM(deuda), 0) FROM v_cartera_predio"),
         "morosos": db.valor("SELECT COUNT(*) FROM v_cartera_predio WHERE facturas_vencidas >= %s",
                             (param_int("meses_para_aviso", 3),)),
@@ -41,7 +42,7 @@ def tablero():
            GROUP BY pe.periodo ORDER BY pe.periodo DESC LIMIT 6""")[::-1]
     recaudo_hist = {f["mes"]: f["valor"] for f in db.todos(
         """SELECT DATE_FORMAT(fecha, '%Y-%m') AS mes, SUM(valor) AS valor FROM pago
-           WHERE estado = 'aplicado' GROUP BY DATE_FORMAT(fecha, '%Y-%m')""")}
+           WHERE estado = 'aplicado' AND fecha <= CURDATE() GROUP BY DATE_FORMAT(fecha, '%Y-%m')""")}
     for h in historico:
         h["recaudado"] = recaudo_hist.get(h["periodo"], 0)
     maximo = max([max(h["facturado"], h["recaudado"]) for h in historico] or [1]) or 1

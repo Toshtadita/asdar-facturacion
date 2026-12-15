@@ -35,7 +35,10 @@ def app():
     migrar(mostrar=lambda m: None)
 
     from app import create_app
-    aplicacion = create_app({"DB_NOMBRE": BASE, "TESTING": True, "SECRET_KEY": "pruebas"})
+    # Carpeta de archivos propia de las pruebas: nunca la de la oficina ni la de la demo
+    from app.config import RAIZ
+    aplicacion = create_app({"DB_NOMBRE": BASE, "TESTING": True, "SECRET_KEY": "pruebas",
+                             "CARPETA_DATOS": RAIZ / "datos_pruebas"})
     with aplicacion.test_request_context():
         from flask import session
 

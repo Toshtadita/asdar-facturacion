@@ -71,7 +71,12 @@
       <td>{% if l.foto %}<a href="{{ url_for('.foto', lectura_id=l.id) }}" target="_blank"><img class="foto-mini" src="{{ url_for('.foto', lectura_id=l.id) }}" alt="Foto del medidor" loading="lazy"></a>{% endif %}</td>
       <td>{{ estado_lectura(l) }}</td>
       <td>
-        {% if editable and l.estado == 'registrada' %}
+        {% if editable and l.fuera_desde %}
+          <div class="etq rojo" style="white-space:normal">Empezó el {{ l.fuera_desde|fecha }}: no es de este mes</div>
+          <form method="post" action="{{ url_for('.sacar', lectura_id=l.id) }}" class="en-linea" style="flex-wrap:nowrap;margin-top:4px"
+                data-confirmar="Se quitará esta lectura de {{ pe.periodo|periodo }}. El predio entra al mes siguiente. ¿Continuar?">{{ csrf() }}
+            <button class="btn sec peq">Sacar del mes</button></form>
+        {% elif editable and l.estado == 'registrada' %}
           <form method="post" action="{{ url_for('.aprobar', lectura_id=l.id) }}" class="en-linea" style="flex-wrap:nowrap">{{ csrf() }}
             <input name="consumo_ajustado" type="number" min="0" placeholder="Ajuste" style="width:76px" title="Opcional: m³ a facturar si la lectura está mal">
             <button class="btn verde peq">Aprobar</button></form>

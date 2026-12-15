@@ -9,7 +9,7 @@ from ..core.lecturas import NOVEDADES
 from ..servicios import ErrorNegocio
 from ..servicios.lecturas import (abrir_periodo, aprobar_lectura, aprobar_sin_alerta, periodo_abierto,
                                   promedio_predio, registrar_lectura, resumen_periodo, sincronizar_predios_nuevos,
-                                  ultimo_periodo)
+                                  ultimo_periodo, lecturas_fuera_de_tiempo, sacar_del_mes)
 from . import entero, rol
 
 bp = Blueprint("lecturas", __name__, url_prefix="/lecturas")
@@ -72,8 +72,10 @@ def periodo(periodo_id):
             LEFT JOIN usuario u ON u.id = l.lector_id
             WHERE {' AND '.join(condiciones)}
             ORDER BY r.id, p.orden_ruta""", params)
+    fuera = {x["id"]: x["inicio"] for x in lecturas_fuera_de_tiempo(periodo_id)} if pe["estado"] == "abierto" else {}
     for l in lecturas:
         l["promedio"] = promedio_predio(l["predio_id"], pe["periodo"])
+        l["fuera_desde"] = fuera.get(l["id"])
     return render_template("lecturas/periodo.html", pe=pe, lecturas=lecturas, filtro=filtro, ruta=ruta,
                            resumen=resumen_periodo(periodo_id), novedades=NOVEDADES,
                            rutas=db.todos("SELECT * FROM ruta WHERE ciclo_id = %s ORDER BY id", (pe["ciclo_id"],)))
@@ -103,6 +105,15 @@ def aprobar(lectura_id):
     with db.transaccion():
         facturado, metodo = aprobar_lectura(lectura_id, int(ajuste) if ajuste.isdigit() else None)
     flash(f"Lectura aprobada: se facturarán {facturado} m³ ({metodo}).", "ok")
+    return redirect(request.referrer or url_for(".inicio"))
+
+
+@bp.route("/sacar/<int:lectura_id>", methods=["POST"])
+@rol("admin", "facturacion")
+def sacar(lectura_id):
+    with db.transaccion():
+        sacar_del_mes(lectura_id, request.form.get("motivo", ""))
+    flash("Lectura sacada del mes: el predio entra al mes siguiente.", "ok")
     return redirect(request.referrer or url_for(".inicio"))
 
 

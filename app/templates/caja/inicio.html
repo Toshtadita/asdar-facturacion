@@ -1,6 +1,21 @@
 {% extends 'base.html' %}
 {% block titulo %}Caja{% endblock %}
 {% block contenido %}
+{% if repetidos %}
+<div class="msg aviso" id="repetidos"><b>Comprobantes repetidos para revisar ({{ repetidos|length }}).</b>
+  Estos recibos tienen el mismo comprobante de banco o transferencia que otro recibo (se registraron antes de que el sistema lo impidiera).
+  Si es el mismo pago registrado dos veces, anule uno de los recibos.
+  <ul style="margin:6px 0 0">{% for r in repetidos %}<li><a href="{{ url_for('.recibo', pago_id=r.id) }}">Recibo {{ r.numero_recibo }}</a>
+    · predio {{ r.codigo }} · {{ r.fecha|fecha }} · {{ r.valor|pesos }} · comprobante {{ r.referencia }}{% if r.otro_recibo %} (igual al recibo {{ r.otro_recibo }}){% endif %}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% if futuros %}
+<div class="msg error"><b>Recibos con fecha futura ({{ futuros|length }}).</b>
+  Se registraron antes de que el sistema lo impidiera. Si el dinero todavía no se recibió, anule el recibo y regístrelo el día del pago.
+  <ul style="margin:6px 0 0">{% for r in futuros %}<li><a href="{{ url_for('.recibo', pago_id=r.id) }}">Recibo {{ r.numero_recibo }}</a>
+    · predio {{ r.codigo }} · fecha {{ r.fecha|fecha }} · {{ r.valor|pesos }} · registrado el {{ r.creado_en|fecha }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
 <h1>Caja</h1>
 <p class="sub">Busque al usuario por código del predio, número de factura, documento o nombre.</p>
 <form class="tarjeta en-linea" method="get">

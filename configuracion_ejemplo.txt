@@ -10,6 +10,10 @@ DB_NOMBRE=asdar_facturacion
 # Clave secreta para las sesiones (instalar.bat la genera sola)
 SECRET_KEY=
 
+# Clave del agente de WhatsApp (la misma que FACTURACION_TOKEN en el Worker de la web).
+# Vacía = el agente no puede pedir facturas.
+AGENTE_TOKEN=
+
 # Puerto del programa
 PUERTO=8000
 

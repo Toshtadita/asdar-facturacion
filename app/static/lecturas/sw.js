@@ -1,6 +1,6 @@
 /* Service worker: guarda la app en el celular para que abra SIN internet.
  * Requiere HTTPS (o localhost). Por eso en la oficina se publica con Cloudflare Tunnel. */
-const VERSION = 'asdar-lecturas-v5';
+const VERSION = 'asdar-lecturas-v7';
 const ARCHIVOS = ['./', 'index.html', 'app.js', 'app.css', 'manifest.json', 'simbolo.png', 'icono-192.png',
   'montserrat-latin-700-normal.woff2', 'montserrat-latin-800-normal.woff2'];
 

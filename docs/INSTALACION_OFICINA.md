@@ -1,5 +1,8 @@
 # Instalación en el PC de la oficina
 
+> Para la visita de instalación, con la carga de los datos de ZoftKrates y el acceso remoto, siga la lista paso a paso de
+> [GUIA_VISITA_OFICINA.md](GUIA_VISITA_OFICINA.md). Para mandar una versión nueva a la oficina: `actualizar.bat`.
+
 ## 1. Base de datos (MariaDB)
 
 ZoftKrates ya tiene su MariaDB en el **puerto 3305**. Para no tocarlo, instale una MariaDB aparte:
@@ -45,8 +48,15 @@ Programador de tareas → *Crear tarea básica* → **Diariamente 9:00 p. m.**:
 - Argumentos: `scripts\respaldo.py`
 - Iniciar en: `C:\ASDAR\Facturacion`
 
+Cada respaldo es un solo `.zip` con la base de datos **y los archivos** (fotos de medidores, logo y QR de pago).
 Guarda en `datos\respaldos` y conserva los últimos 30. Una vez por semana copie esa carpeta a una memoria USB o a Google Drive.
-Para restaurar: `mysql -u root -p asdar_facturacion < datos\respaldos\asdar_AAAAMMDD_HHMMSS.sql`.
+
+Para restaurar (antes guarda solo un respaldo de lo actual, por si acaso):
+
+    .venv\Scripts\python.exe scripts\respaldo.py --restaurar datos\respaldos\asdar_AAAAMMDD_HHMMSS.zip
+
+La demostración (`demo.bat`) usa su propia base (`asdar_demo`) y su propia carpeta (`datos_demo`): cambiar el
+logo o el QR en la demo no toca los de la oficina.
 
 ## 5. Cloudflare Tunnel (celulares y portal por internet, con HTTPS)
 

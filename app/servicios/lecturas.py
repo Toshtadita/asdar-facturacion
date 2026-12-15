@@ -27,6 +27,38 @@ def promedio_predio(predio_id, antes_de_periodo):
     return promedio_consumo([f["consumo_m3"] for f in filas])
 
 
+def borrar_foto(nombre):
+    """Borra del disco una foto que ya no está vinculada a ninguna lectura."""
+    from flask import current_app
+    if not nombre or db.valor("SELECT COUNT(*) FROM lectura WHERE foto = %s", (nombre,)):
+        return
+    try:
+        (current_app.config["CARPETA_DATOS"] / "fotos" / nombre).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def promedio_ya_cobrado(l):
+    """m³ que se cobraron por promedio (sin lectura) en meses anteriores con ESTE medidor, desde su última
+    lectura real. Cuando vuelve a haber lectura, el consumo medido los incluye y hay que descontarlos."""
+    return int(db.valor(
+        """SELECT COALESCE(SUM(lx.consumo_facturado), 0) FROM lectura lx JOIN periodo px ON px.id = lx.periodo_id
+           WHERE lx.medidor_id = %(m)s AND lx.estado = 'aprobada' AND lx.metodo = 'promedio'
+             AND lx.lectura_actual IS NULL AND px.periodo < %(p)s
+             AND px.periodo > COALESCE((SELECT MAX(py.periodo) FROM lectura ly JOIN periodo py ON py.id = ly.periodo_id
+                                        WHERE ly.medidor_id = %(m)s AND ly.estado = 'aprobada'
+                                          AND ly.lectura_actual IS NOT NULL AND py.periodo < %(p)s), '0000-00')""",
+        {"m": l["medidor_id"], "p": l["periodo"]}) or 0)
+
+
+def consumo_a_cobrar(l):
+    """(m³ a cobrar, m³ descontados por promedio ya cobrado) para una lectura con consumo medido."""
+    medido = int(l["consumo"])
+    ya_cobrado = promedio_ya_cobrado(l)
+    descontado = min(ya_cobrado, medido)
+    return medido - descontado, descontado
+
+
 def lectura_de_partida(predio_id, medidor):
     """La lectura anterior: la última lectura real de ESTE medidor, o su lectura inicial
     si es nuevo (así un cambio de medidor nunca resta números de aparatos distintos)."""
@@ -35,6 +67,52 @@ def lectura_de_partida(predio_id, medidor):
            WHERE l.medidor_id = %s AND l.lectura_actual IS NOT NULL AND l.estado = 'aprobada'
            ORDER BY pe.periodo DESC LIMIT 1""", (medidor["id"],))
     return int(ultima) if ultima is not None else int(medidor["lectura_inicial"])
+
+
+# Un predio entra a un mes solo si su servicio ya había empezado en la fecha de corte de ese mes:
+# el día de la lectura, sin pasar del último día del mes facturado. Así un predio que empieza el
+# 2 de diciembre no recibe la factura de noviembre (fechada el 30 de noviembre).
+# CAST(... AS DATE): MySQL 8 devuelve LEAST/GREATEST con parámetros como texto; así siempre es fecha.
+SQL_CORTE = "CAST(LEAST(%s, LAST_DAY(CONCAT(%s, '-01'))) AS DATE)"
+SQL_INICIO_SERVICIO = """CAST(GREATEST(p.fecha_alta,
+       COALESCE((SELECT MIN(m0.fecha_instalacion) FROM medidor m0 WHERE m0.predio_id = p.id), p.fecha_alta)) AS DATE)"""
+
+
+def corte_periodo(pe):
+    """Fecha de corte del mes como date (MySQL 8 puede devolver LEAST(...) como texto)."""
+    v = db.valor(f"SELECT {SQL_CORTE}", (pe["fecha_lectura"], pe["periodo"]))
+    return v if isinstance(v, date) else date.fromisoformat(str(v)[:10])
+
+
+def lecturas_fuera_de_tiempo(periodo_id):
+    """Lecturas de este mes de predios cuyo servicio empezó después del corte (quedaron metidas por una
+    versión anterior). No se pueden aprobar ni facturar: hay que sacarlas del mes."""
+    pe = db.uno("SELECT * FROM periodo WHERE id = %s", (periodo_id,))
+    return db.todos(
+        """SELECT l.id, l.estado, p.codigo, """ + SQL_INICIO_SERVICIO + """ AS inicio
+           FROM lectura l JOIN predio p ON p.id = l.predio_id
+           WHERE l.periodo_id = %s AND """ + SQL_INICIO_SERVICIO + " > " + SQL_CORTE + """
+             AND NOT EXISTS (SELECT 1 FROM factura f WHERE f.lectura_id = l.id AND f.estado = 'emitida')
+           ORDER BY p.codigo""", (periodo_id, pe["fecha_lectura"], pe["periodo"]))
+
+
+def sacar_del_mes(lectura_id, motivo):
+    """Quita del mes la lectura de un predio que empezó después del corte. Entra al mes siguiente."""
+    l = db.uno("""SELECT l.*, pe.periodo, pe.estado AS estado_periodo, p.codigo FROM lectura l
+                  JOIN periodo pe ON pe.id = l.periodo_id JOIN predio p ON p.id = l.predio_id
+                  WHERE l.id = %s""", (lectura_id,))
+    if not l or l["estado_periodo"] != "abierto":
+        raise ErrorNegocio("La lectura no existe o el periodo ya está liquidado.")
+    if lectura_id not in {x["id"] for x in lecturas_fuera_de_tiempo(l["periodo_id"])}:
+        raise ErrorNegocio("Solo se puede sacar del mes la lectura de un predio que empezó después del corte.")
+    if not motivo or len(motivo.strip()) < 4:
+        motivo = "El servicio empezó después del corte del mes"
+    _quitar_revision(l)
+    db.ejecutar("DELETE FROM lectura WHERE id = %s", (lectura_id,))
+    if l["foto"]:
+        borrar_foto(l["foto"])
+    auditar("sacar_del_mes", f"Predio {l['codigo']}, periodo {l['periodo']}: lectura {l['lectura_actual']} "
+                             f"({l['estado']}) quitada. {motivo.strip()[:150]}")
 
 
 def abrir_periodo(ciclo_id, periodo, fecha_lectura):
@@ -56,7 +134,8 @@ def abrir_periodo(ciclo_id, periodo, fecha_lectura):
                FROM predio p
                JOIN ruta r ON r.id = p.ruta_id
                JOIN medidor m ON m.predio_id = p.id AND m.fecha_retiro IS NULL
-               WHERE r.ciclo_id = %s AND p.estado <> 'retirado'""", (ciclo_id,))
+               WHERE r.ciclo_id = %s AND p.estado <> 'retirado'
+                 AND """ + SQL_INICIO_SERVICIO + " <= " + SQL_CORTE, (ciclo_id, fecha_lectura, periodo))
         filas = [(periodo_id, pr["predio_id"], pr["id"], lectura_de_partida(pr["predio_id"], pr))
                  for pr in predios]
         if filas:
@@ -65,6 +144,20 @@ def abrir_periodo(ciclo_id, periodo, fecha_lectura):
                    VALUES (%s, %s, %s, %s)""", filas)
         auditar("abrir_periodo", f"Periodo {periodo} ciclo {ciclo_id}: {len(filas)} lecturas")
     return periodo_id, len(filas)
+
+
+def recalcular_lectura(lectura_id, motivo):
+    """La lectura anterior cambió (corrección de la factura del mes pasado): se recalcula el consumo y,
+    si ya estaba registrada o aprobada, vuelve a 'registrada' con una alerta para que la oficina la revise."""
+    l = db.uno("""SELECT l.*, pe.periodo FROM lectura l JOIN periodo pe ON pe.id = l.periodo_id
+                  WHERE l.id = %s""", (lectura_id,))
+    if l["estado"] == "pendiente" or l["lectura_actual"] is None:
+        return
+    consumo = int(l["lectura_actual"]) - int(l["lectura_anterior"]) + int(l["consumo_retirado"] or 0)
+    db.ejecutar("""UPDATE lectura SET consumo = %s, alerta = %s, estado = 'registrada', consumo_facturado = NULL,
+                       metodo = NULL, consumo_promedio_descontado = 0 WHERE id = %s""",
+                (consumo, motivo[:200], lectura_id))
+    _quitar_revision(l)
 
 
 def sincronizar_predios_nuevos(periodo_id):
@@ -77,8 +170,16 @@ def sincronizar_predios_nuevos(periodo_id):
            FROM predio p JOIN ruta r ON r.id = p.ruta_id
            JOIN medidor m ON m.predio_id = p.id AND m.fecha_retiro IS NULL
            LEFT JOIN lectura l ON l.predio_id = p.id AND l.periodo_id = %s
-           WHERE r.ciclo_id = %s AND p.estado <> 'retirado' AND l.id IS NULL""",
-        (periodo_id, pe["ciclo_id"]))
+           WHERE r.ciclo_id = %s AND p.estado <> 'retirado' AND l.id IS NULL
+             AND """ + SQL_INICIO_SERVICIO + " <= " + SQL_CORTE,
+        (periodo_id, pe["ciclo_id"], pe["fecha_lectura"], pe["periodo"]))
+    # Si un predio quedó metido en este mes aunque su servicio empieza después del corte (pasaba antes
+    # de esta corrección) y todavía no tiene lectura, se saca: entra al mes siguiente.
+    db.ejecutar(
+        """DELETE l FROM lectura l JOIN predio p ON p.id = l.predio_id
+           WHERE l.periodo_id = %s AND l.estado = 'pendiente' AND l.lectura_actual IS NULL
+             AND """ + SQL_INICIO_SERVICIO + " > " + SQL_CORTE,
+        (periodo_id, pe["fecha_lectura"], pe["periodo"]))
     for pr in faltan:
         db.ejecutar("INSERT INTO lectura (periodo_id, predio_id, medidor_id, lectura_anterior) VALUES (%s,%s,%s,%s)",
                     (periodo_id, pr["predio_id"], pr["id"], lectura_de_partida(pr["predio_id"], pr)))
@@ -112,9 +213,23 @@ def registrar_lectura(lectura_id, lectura_actual, novedad="ninguna", observacion
     correccion = None
     nuevo_valor = int(lectura_actual) if lectura_actual is not None else None
     cambia = l["estado"] == "registrada" and (l["lectura_actual"] != nuevo_valor or l["novedad"] != (novedad or "ninguna"))
-    if l["estado"] == "registrada" and origen == "app":
-        if not cambia:
+    if l["estado"] == "registrada" and origen == "app" and not cambia:
+        # Mismos m³ y novedad: o es un reenvío idéntico (no se toca nada) o solo cambia la nota o la foto
+        nota = (observacion or None)
+        if nota == (l["observacion"] or None) and not foto:
             return l["consumo"], l["alerta"]  # el celular la reenvió: ya estaba guardada, no se duplica
+        quien_registro = l["lector_id"]
+        if quien_registro and lector_id and quien_registro != lector_id and not permitir_otros:
+            raise ErrorNegocio("Esta lectura la registró otro lector. Solo esa persona o la oficina pueden cambiar "
+                               "la nota o la foto.")
+        db.ejecutar("UPDATE lectura SET observacion = %s, foto = COALESCE(%s, foto) WHERE id = %s",
+                    (nota, foto, lectura_id))
+        if foto and l["foto"] and l["foto"] != foto:
+            borrar_foto(l["foto"])  # la foto anterior se reemplaza: no quedan archivos sueltos
+        auditar("actualizar_nota_foto", f"Lectura {lectura_id} (predio {l['predio_id']})"
+                                        + (": nueva foto" if foto else "") + (": nota cambiada" if nota != l["observacion"] else ""))
+        return l["consumo"], l["alerta"]
+    if l["estado"] == "registrada" and origen == "app":
         quien = db.valor("SELECT nombre FROM usuario WHERE id = %s", (l["lector_id"],)) or "otro usuario"
         registrada = l["lectura_actual"] if l["lectura_actual"] is not None else "sin lectura"
         if not motivo_correccion or len(motivo_correccion.strip()) < 4:
@@ -134,6 +249,8 @@ def registrar_lectura(lectura_id, lectura_actual, novedad="ninguna", observacion
     consumo, alerta = evaluar_lectura(l["lectura_anterior"], lectura_actual, novedad, promedio,
                                       param_dec("factor_consumo_alto", "2"),
                                       param_int("consumo_minimo_alerta", 10))
+    if consumo is not None and l.get("consumo_retirado"):
+        consumo += int(l["consumo_retirado"])  # lo que marcó el medidor retirado este mes
     db.ejecutar(
         """UPDATE lectura SET lectura_actual = %s, consumo = %s, novedad = %s, observacion = %s,
                foto = COALESCE(%s, foto), latitud = %s, longitud = %s, tomada_en = %s,
@@ -142,6 +259,8 @@ def registrar_lectura(lectura_id, lectura_actual, novedad="ninguna", observacion
         (lectura_actual, consumo, novedad or "ninguna", observacion, foto, latitud, longitud,
          tomada_en or datetime.now(), (l["lector_id"] if correccion and origen == "oficina" else None)
          or lector_id or usuario_id(), origen, alerta, lectura_id))
+    if foto and l["foto"] and l["foto"] != foto:
+        borrar_foto(l["foto"])
     if correccion:
         db.ejecutar("""UPDATE lectura SET correcciones = correcciones + 1, motivo_correccion = %s,
                           valor_original = COALESCE(valor_original, %s) WHERE id = %s""",
@@ -156,6 +275,9 @@ def aprobar_lectura(lectura_id, consumo_ajustado=None):
                   JOIN periodo pe ON pe.id = l.periodo_id WHERE l.id = %s""", (lectura_id,))
     if not l or l["estado_periodo"] != "abierto":
         raise ErrorNegocio("La lectura no existe o el periodo ya está liquidado.")
+    if lectura_id in {x["id"] for x in lecturas_fuera_de_tiempo(l["periodo_id"])}:
+        raise ErrorNegocio("Este predio empezó el servicio después del corte del mes: no se puede aprobar ni "
+                           "facturar aquí. Use «Sacar del mes»; entrará al mes siguiente.")
     if consumo_ajustado is not None:
         if int(consumo_ajustado) < 0:
             raise ErrorNegocio("El consumo ajustado no puede ser negativo.")
@@ -165,9 +287,12 @@ def aprobar_lectura(lectura_id, consumo_ajustado=None):
     elif l["consumo"] is not None and l["consumo"] < 0:
         raise ErrorNegocio("La lectura es menor que la anterior: corríjala o ingrese un consumo ajustado.")
     else:
-        facturado, metodo = int(l["consumo"]), "medido"
+        (facturado, descontado), metodo = consumo_a_cobrar(l), "medido"
+    if metodo != "medido":
+        descontado = 0
     db.ejecutar("""UPDATE lectura SET consumo_facturado = %s, metodo = %s, estado = 'aprobada',
-                   revisada_por = %s WHERE id = %s""", (facturado, metodo, usuario_id(), lectura_id))
+                   consumo_promedio_descontado = %s, revisada_por = %s WHERE id = %s""",
+                (facturado, metodo, descontado, usuario_id(), lectura_id))
     _quitar_revision(l)
     return facturado, metodo
 
@@ -181,8 +306,10 @@ def _quitar_revision(l):
 
 def aprobar_sin_alerta(periodo_id):
     """Aprueba de una vez todas las lecturas registradas que no tienen alerta."""
+    fuera = {x["id"] for x in lecturas_fuera_de_tiempo(periodo_id)}
     ids = [f["id"] for f in db.todos(
-        "SELECT id FROM lectura WHERE periodo_id = %s AND estado = 'registrada' AND alerta IS NULL", (periodo_id,))]
+        "SELECT id FROM lectura WHERE periodo_id = %s AND estado = 'registrada' AND alerta IS NULL", (periodo_id,))
+        if f["id"] not in fuera]
     with db.transaccion():
         for i in ids:
             aprobar_lectura(i)

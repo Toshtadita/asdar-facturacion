@@ -1,10 +1,11 @@
 """Tarifas con historial: una tarifa nueva NO borra la anterior."""
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 import pymysql
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from .. import db
+from ..core.numeros import leer_numero
 from ..core.tarifas import Tarifa, liquidar_consumo, total
 from ..servicios import ErrorNegocio
 from ..servicios.general import auditar
@@ -13,11 +14,11 @@ from . import entero, rol
 bp = Blueprint("tarifas", __name__, url_prefix="/tarifas")
 
 
-def _dinero(texto):
-    try:
-        return Decimal(str(texto).replace(".", "").replace(",", ".").replace("$", "").strip())
-    except InvalidOperation:
-        raise ErrorNegocio(f"Valor no válido: {texto}")
+def _dinero(texto, campo):
+    v = leer_numero(texto)
+    if v is None or v < 0:
+        raise ErrorNegocio(f"{campo}: no se entiende el valor «{texto}». Escríbalo así: 1600, 1.600 o 1.600,50.")
+    return v.quantize(Decimal("0.01"))
 
 
 @bp.route("/")
@@ -50,9 +51,11 @@ def nueva():
             """INSERT INTO tarifa (clase_uso_id, vigente_desde, cargo_fijo, limite_basico_m3, limite_complementario_m3,
                    valor_m3_basico, valor_m3_complementario, valor_m3_suntuario)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-            (entero(f["clase_uso_id"]), f["vigente_desde"], _dinero(f["cargo_fijo"]), entero(f["limite_basico_m3"]),
-             entero(f["limite_complementario_m3"]), _dinero(f["valor_m3_basico"]),
-             _dinero(f["valor_m3_complementario"]), _dinero(f["valor_m3_suntuario"])))
+            (entero(f["clase_uso_id"]), f["vigente_desde"], _dinero(f["cargo_fijo"], "Cargo fijo"),
+             entero(f["limite_basico_m3"]), entero(f["limite_complementario_m3"]),
+             _dinero(f["valor_m3_basico"], "Valor m³ básico"),
+             _dinero(f["valor_m3_complementario"], "Valor m³ complementario"),
+             _dinero(f["valor_m3_suntuario"], "Valor m³ suntuario")))
         auditar("nueva_tarifa", f.to_dict())
         db.con().commit()
         flash("Tarifa guardada. Las facturas emitidas desde esa fecha la usarán.", "ok")

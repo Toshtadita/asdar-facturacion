@@ -46,34 +46,65 @@ def lista():
 def liquidar(periodo_id):
     pe, problemas = vista_previa(periodo_id)
     pendientes_revision = 0
+    cambios = []
     if pe["estado"] == "abierto" and not problemas:
-        motivo = pre.verificar_confirmada(periodo_id)
+        motivo, cambios = pre.verificar_confirmada(periodo_id)
         if motivo:
             pendientes_revision = 1
             problemas = [motivo]
     if request.method == "POST":
         if pendientes_revision:
             raise ErrorNegocio(problemas[0] + " Confírmela en la pre-facturación antes de liquidar.")
-        emision = request.form.get("fecha_emision")
-        n = liquidar_periodo(periodo_id, date.fromisoformat(emision) if emision else None)
-        flash(f"¡Periodo liquidado! Se generaron {n} facturas.", "ok")
+        if problemas:
+            raise ErrorNegocio(" ".join(problemas))
+        if cambios and request.form.get("acepto_cambios") != "1":
+            raise ErrorNegocio(f"Desde la confirmación cambió el total a pagar de {len(cambios)} facturas por pagos o "
+                               "abonos registrados. Revíselas en esta pantalla y marque la casilla para continuar.")
+        # Se emite con la fecha que se revisó y confirmó en la pre-facturación (no se puede cambiar aquí)
+        n = liquidar_periodo(periodo_id, pre.confirmacion(periodo_id)["fecha_emision"])
+        if cambios:
+            from ..servicios.general import auditar
+            auditar("liquidar_con_cambios", f"Periodo {pe['periodo']}: {len(cambios)} facturas con total distinto "
+                                            "al confirmado por pagos posteriores: "
+                                            + ", ".join(f"{c['codigo']} {c['confirmado']}->{c['ahora']}" for c in cambios[:30]))
+            db.con().commit()
+        flash(f"¡Periodo liquidado! Se generaron {n} facturas."
+              + (f" {len(cambios)} salieron con un total distinto al confirmado por pagos o abonos recibidos después."
+                 if cambios else ""), "ok")
         return redirect(url_for(".lista", periodo=periodo_id))
     from ..core.cartera import fechas_factura
     from ..servicios.general import param_int
-    fechas = fechas_factura(pe["periodo"], param_int("dia_vencimiento", 15), param_int("dias_recargo", 15))
+    conf = pre.confirmacion(periodo_id) if pe["estado"] == "abierto" else None
+    fechas = fechas_factura(pe["periodo"], param_int("dia_vencimiento", 15), param_int("dias_recargo", 15),
+                            conf["fecha_emision"] if conf else None)
     estimado = db.uno(
         """SELECT COUNT(*) AS n, COALESCE(SUM(consumo_facturado), 0) AS m3,
                   SUM(metodo = 'promedio') AS promedio, SUM(metodo = 'ajustado') AS ajustado
            FROM lectura WHERE periodo_id = %s AND estado = 'aprobada'""", (periodo_id,))
     return render_template("facturacion/liquidar.html", pe=pe, problemas=problemas, fechas=fechas, estimado=estimado,
-                           pendientes_revision=pendientes_revision)
+                           pendientes_revision=pendientes_revision, cambios=cambios, conf=conf,
+                           total_cambios=sum(c["diferencia"] for c in cambios))
+
+
+def _emision_elegida(conf):
+    """La fecha de emisión que se está revisando: la de la pantalla (?emision=) o, si no, la confirmada.
+    La pantalla y el PDF borrador usan siempre esta misma fecha."""
+    try:
+        emision = date.fromisoformat(request.args["emision"]) if request.args.get("emision") else None
+    except ValueError:
+        emision = None
+    if emision is None and conf:
+        emision = conf["fecha_emision"]
+    return emision
 
 
 @bp.route("/prefacturacion/<int:periodo_id>")
 @rol("admin", "facturacion")
 def prefacturacion(periodo_id):
     """Cómo quedaría cada factura del periodo, con alertas para revisar antes de liquidar."""
-    pe, prefacturas, problemas, _ = pre.simular(periodo_id)
+    conf = pre.confirmacion(periodo_id)
+    emision = _emision_elegida(conf)
+    pe, prefacturas, problemas, _ = pre.simular(periodo_id, emision=emision)
     res = pre.resumen(prefacturas)
     ver = request.args.get("ver", "alertas")
     ruta = entero(request.args.get("ruta"))
@@ -92,8 +123,7 @@ def prefacturacion(periodo_id):
     orden = {pre.ROJA: 0, pre.AMBAR: 1}
     lista = sorted(lista, key=lambda f: (bool(f["revision"]), orden.get(f["nivel"], 2)))
     rutas = db.todos("SELECT id, nombre FROM ruta ORDER BY id")
-    conf = pre.confirmacion(periodo_id)
-    if conf and conf["huella"] != pre.huella(prefacturas):
+    if conf and conf["huella"] != pre.huella(prefacturas, pe["emision"]):
         pre.anular_confirmacion(periodo_id)
         flash("Algo cambió después de confirmar la pre-facturación: hay que revisarla y confirmarla otra vez.", "aviso")
         conf = None
@@ -109,7 +139,11 @@ def confirmar_prefacturacion(periodo_id):
         pre.anular_confirmacion(periodo_id)
         flash("Se quitó la confirmación de la pre-facturación.", "ok")
     else:
-        res = pre.confirmar(periodo_id)
+        try:
+            emision = date.fromisoformat(request.form.get("emision", ""))
+        except ValueError:
+            emision = None
+        res = pre.confirmar(periodo_id, emision)
         flash(f"Pre-facturación confirmada: {res['n']} facturas. Ya se puede liquidar el periodo.", "ok")
     return redirect(url_for(".prefacturacion", periodo_id=periodo_id))
 
@@ -133,14 +167,15 @@ def revisar_prefactura(periodo_id):
 def prefacturacion_pdf(periodo_id):
     """Borrador en PDF: de un predio (?predio=ID) o de todas las que tienen alerta (?alertas=1) o todas."""
     predio = entero(request.args.get("predio"))
+    emision = _emision_elegida(pre.confirmacion(periodo_id))
     if predio:
         elegidos = [predio]
     elif request.args.get("alertas"):
-        _, prefacturas, _, _ = pre.simular(periodo_id)
+        _, prefacturas, _, _ = pre.simular(periodo_id, emision=emision)
         elegidos = [f["predio_id"] for f in prefacturas if f["nivel"] in (pre.ROJA, pre.AMBAR)] or [-1]
     else:
         elegidos = []
-    _, _, _, contenido = pre.simular(periodo_id, pdf_de=elegidos)
+    _, _, _, contenido = pre.simular(periodo_id, pdf_de=elegidos, emision=emision)
     if not contenido:
         raise ErrorNegocio("No hay pre-facturas para mostrar.")
     return Response(contenido, mimetype="application/pdf",
@@ -205,6 +240,8 @@ def corregir(factura_id):
     motivo = (f.get("motivo") or "").strip()
     if len(motivo) < 5:
         raise ErrorNegocio("Escriba el motivo de la corrección.")
-    nuevo = refacturar(factura_id, consumo, motivo, entero(f.get("lectura_actual")))
+    nuevo, aviso = refacturar(factura_id, consumo, motivo, entero(f.get("lectura_actual")))
     flash("Factura corregida: la anterior quedó anulada y se generó una nueva.", "ok")
+    if aviso:
+        flash(aviso, "aviso")
     return redirect(url_for(".ver", factura_id=nuevo))

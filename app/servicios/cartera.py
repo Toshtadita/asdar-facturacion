@@ -3,7 +3,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from .. import db
-from ..core.cartera import cumple_reconexion
+from ..core.cartera import cuotas_acuerdo, cumple_reconexion
 from . import ErrorNegocio
 from .general import auditar, param_dec, param_int, usuario_id
 from .pagos import deuda_predio
@@ -85,7 +85,7 @@ def crear_acuerdo(predio_id, fecha, numero_cuotas, observacion=None, deuda_acord
         raise ErrorNegocio("El predio no tiene deuda.")
     if not 1 <= numero_cuotas <= 36:
         raise ErrorNegocio("El número de cuotas debe estar entre 1 y 36.")
-    cuota = (deuda / numero_cuotas).quantize(Decimal("1"))
+    cuota, ultima = cuotas_acuerdo(deuda, numero_cuotas)  # suman exactamente la deuda
     with db.transaccion():
         db.ejecutar("UPDATE acuerdo_pago SET estado = 'anulado' WHERE predio_id = %s AND estado = 'vigente'",
                     (predio_id,))
@@ -96,7 +96,8 @@ def crear_acuerdo(predio_id, fecha, numero_cuotas, observacion=None, deuda_acord
         # Las cartas pendientes de ese predio quedan atendidas
         db.ejecutar("UPDATE aviso_cobro SET estado = 'atendido' WHERE predio_id = %s AND estado IN ('generado','entregado')",
                     (predio_id,))
-        auditar("crear_acuerdo", f"Predio {predio_id}: ${deuda} en {numero_cuotas} cuotas")
+        auditar("crear_acuerdo", f"Predio {predio_id}: ${deuda} en {numero_cuotas} cuotas "
+                                 f"({cuota} c/u, la última {ultima})")
     return acuerdo_id
 
 

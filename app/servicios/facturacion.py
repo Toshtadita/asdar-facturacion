@@ -7,8 +7,8 @@ from ..core.cartera import fechas_factura
 from ..core.tarifas import Renglon, Tarifa, interes_mora, liquidar_consumo, pesos, total
 from . import ErrorNegocio
 from .general import auditar, param_dec, param_int, siguiente_consecutivo, usuario_id
-from .medidores import cuotas_para_factura, liberar_cuotas, marcar_cuotas
-from .pagos import SQL_TIPO_PAGO, aplicar_saldo_a_favor
+from .medidores import renglones_de_cuotas, cuotas_para_factura, liberar_cuotas, marcar_cuotas
+from .pagos import SQL_TIPO_PAGO, aplicar_saldo_a_favor, bloquear_predio
 
 
 def tarifa_vigente(clase_uso_id, fecha):
@@ -33,10 +33,21 @@ def vista_previa(periodo_id):
     if not pe:
         raise ErrorNegocio("El periodo no existe.")
     problemas = []
-    sin_aprobar = db.valor("SELECT COUNT(*) FROM lectura WHERE periodo_id = %s AND estado <> 'aprobada'",
-                           (periodo_id,))
+    if pe["estado"] == "abierto":
+        from .lecturas import sincronizar_predios_nuevos
+        nuevos = sincronizar_predios_nuevos(periodo_id)
+        if nuevos:
+            problemas.append(f"Se agregaron {nuevos} predios nuevos al periodo: tómeles la lectura.")
+        from .lecturas import lecturas_fuera_de_tiempo
+        fuera = lecturas_fuera_de_tiempo(periodo_id)
+        if fuera:
+            problemas.append(f"{len(fuera)} predios empezaron el servicio después del corte de este mes "
+                             f"({', '.join(x['codigo'] for x in fuera[:12])}): en Lecturas use «Sacar del mes».")
+    sin_aprobar = db.todos("""SELECT p.codigo FROM lectura l JOIN predio p ON p.id = l.predio_id
+                              WHERE l.periodo_id = %s AND l.estado <> 'aprobada' ORDER BY p.codigo""", (periodo_id,))
     if sin_aprobar:
-        problemas.append(f"Hay {sin_aprobar} lecturas sin aprobar.")
+        codigos = ", ".join(x["codigo"] for x in sin_aprobar[:12]) + ("…" if len(sin_aprobar) > 12 else "")
+        problemas.append(f"Hay {len(sin_aprobar)} lecturas sin aprobar (predios {codigos}).")
     emision = fechas_factura(pe["periodo"], param_int("dia_vencimiento", 15), param_int("dias_recargo", 15))[0]
     sin_tarifa = db.todos(
         """SELECT DISTINCT cu.descripcion FROM lectura l JOIN predio p ON p.id = l.predio_id
@@ -89,27 +100,42 @@ def _lecturas_para_facturar(condicion, params):
             ORDER BY r.id, p.orden_ruta""", params)
 
 
-def _facturar_lectura(l, periodo_id, emision, vence, recargo, dias, tasa):
-    """Crea la factura de UNA lectura aprobada (la usan la liquidación y la refacturación)."""
+def _facturar_lectura(l, periodo_id, emision, vence, recargo, dias, tasa, original=None):
+    """Crea la factura de UNA lectura aprobada (la usan la liquidación y la refacturación).
+
+    original: al CORREGIR una factura ya emitida (refacturar), lo que no es el consumo se copia tal cual de
+    la factura original: sus mismos cargos, cuotas, intereses y deuda anterior. Así, corregir octubre en
+    diciembre no le mete a octubre un cargo registrado en diciembre ni cambia su deuda anterior."""
+    _verificar_inicio_servicio(l["predio_id"], emision)
     tarifa_fila = tarifa_vigente(l["clase_uso_id"], emision)
     if not tarifa_fila:
         raise ErrorNegocio(f"No hay tarifa vigente para {l['clase_uso_texto']}.")
     renglones = liquidar_consumo(int(l["consumo_facturado"]), Tarifa.desde_fila(tarifa_fila))
 
-    # Deuda anterior (antes de esta factura)
-    previas = db.uno(
-        """SELECT COALESCE(SUM(saldo), 0) AS deuda, COUNT(*) AS n,
-                  COALESCE(SUM(CASE WHEN fecha_vencimiento < %s THEN saldo END), 0) AS vencido
-           FROM v_factura_saldo
-           WHERE predio_id = %s AND saldo > 0 AND periodo_id <> %s AND fecha_emision <= %s""",
-        (emision, l["predio_id"], periodo_id, emision))
-    mora = interes_mora(Decimal(previas["vencido"]), tasa)
-    if mora > 0:
-        renglones.append(Renglon("interes_mora", f"Intereses de mora ({tasa}% mensual)", Decimal(1), mora, mora))
-    cargos = db.todos("SELECT * FROM cargo_adicional WHERE predio_id = %s AND factura_id IS NULL", (l["predio_id"],))
+    if original:
+        previas = {"deuda": original["saldo_anterior"], "n": original["facturas_vencidas"]}
+        renglones += [Renglon(r["concepto"], r["descripcion"], Decimal(r["cantidad"]), Decimal(r["valor_unitario"]),
+                              Decimal(r["valor"])) for r in original["mora"]]
+        cargos = original["cargos"]
+        cuotas = original["cuotas"]
+        renglones_cuotas = renglones_de_cuotas(cuotas)
+    else:
+        # Deuda anterior (antes de esta factura)
+        previas = db.uno(
+            """SELECT COALESCE(SUM(saldo), 0) AS deuda, COUNT(*) AS n,
+                      COALESCE(SUM(CASE WHEN fecha_vencimiento < %s THEN saldo END), 0) AS vencido
+               FROM v_factura_saldo
+               WHERE predio_id = %s AND saldo > 0 AND periodo_id <> %s AND fecha_emision <= %s""",
+            (emision, l["predio_id"], periodo_id, emision))
+        mora = interes_mora(Decimal(previas["vencido"]), tasa)
+        if mora > 0:
+            renglones.append(Renglon("interes_mora", f"Intereses de mora ({tasa}% mensual)", Decimal(1), mora, mora))
+        # Solo los cargos registrados hasta la fecha de emisión; los posteriores van en la factura siguiente
+        cargos = db.todos("""SELECT * FROM cargo_adicional WHERE predio_id = %s AND factura_id IS NULL
+                             AND DATE(creado_en) <= %s ORDER BY id""", (l["predio_id"], emision))
+        cuotas, renglones_cuotas = cuotas_para_factura(l["predio_id"], emision)
     for c in cargos:
         renglones.append(Renglon(c["concepto"], c["descripcion"], Decimal(1), Decimal(c["valor"]), pesos(c["valor"])))
-    cuotas, renglones_cuotas = cuotas_para_factura(l["predio_id"], emision)
     renglones += renglones_cuotas
 
     total_periodo = total(renglones)
@@ -136,8 +162,33 @@ def _facturar_lectura(l, periodo_id, emision, vence, recargo, dias, tasa):
         db.ejecutar(f"UPDATE cargo_adicional SET factura_id = %s WHERE id IN ({','.join(['%s'] * len(cargos))})",
                     [factura_id] + [c["id"] for c in cargos])
     marcar_cuotas(cuotas, factura_id)
-    aplicar_saldo_a_favor(l["predio_id"])
+    # Si tenía saldo a favor (anticipos), se descuenta ya: la factura muestra lo que de verdad debe pagar
+    bloquear_predio(l["predio_id"])
+    anticipo = aplicar_saldo_a_favor(l["predio_id"])
+    if anticipo > 0:
+        db.ejecutar("""UPDATE factura SET anticipo_aplicado = %s, total_a_pagar = GREATEST(total_a_pagar - %s, 0)
+                       WHERE id = %s""", (anticipo, anticipo, factura_id))
     return factura_id, numero
+
+
+def _verificar_inicio_servicio(predio_id, emision):
+    """Nunca se emite una factura con fecha anterior al inicio del servicio del predio."""
+    from .lecturas import SQL_INICIO_SERVICIO
+    inicio = db.valor("SELECT " + SQL_INICIO_SERVICIO + " FROM predio p WHERE p.id = %s", (predio_id,))
+    if inicio and _como_fecha(inicio) > _como_fecha(emision):
+        codigo = db.valor("SELECT codigo FROM predio WHERE id = %s", (predio_id,))
+        raise ErrorNegocio(f"El predio {codigo} empezó el servicio el {_como_fecha(inicio):%d/%m/%Y}, después de la "
+                           f"fecha de emisión ({_como_fecha(emision):%d/%m/%Y}): no se le puede facturar este mes. "
+                           "Sáquelo del mes en Lecturas (botón «Sacar del mes»).")
+
+
+def _como_fecha(v):
+    from datetime import date as _d, datetime as _dt
+    if isinstance(v, _dt):
+        return v.date()
+    if isinstance(v, _d):
+        return v
+    return _d.fromisoformat(str(v)[:10])
 
 
 def refacturar(factura_id, consumo_correcto, motivo, lectura_actual=None):
@@ -150,6 +201,17 @@ def refacturar(factura_id, consumo_correcto, motivo, lectura_actual=None):
     if consumo_correcto < 0:
         raise ErrorNegocio("El consumo no puede ser negativo.")
     pe = db.uno("SELECT * FROM periodo WHERE id = %s", (f["periodo_id"],))
+    # Lo que la factura original cobraba además del consumo: se conserva igual en la corregida
+    original = {
+        "saldo_anterior": f["saldo_anterior"], "facturas_vencidas": f["facturas_vencidas"],
+        "mora": db.todos("SELECT * FROM factura_detalle WHERE factura_id = %s AND concepto = 'interes_mora' ORDER BY orden",
+                         (factura_id,)),
+        "cargos": db.todos("SELECT * FROM cargo_adicional WHERE factura_id = %s ORDER BY id", (factura_id,)),
+        "cuotas": db.todos("""SELECT fc.id, fc.numero, fc.valor, fi.id AS financiacion_id, fi.numero_cuotas,
+                                     fi.descripcion
+                              FROM financiacion_cuota fc JOIN financiacion fi ON fi.id = fc.financiacion_id
+                              WHERE fc.factura_id = %s ORDER BY fi.id""", (factura_id,)),
+    }
     with db.transaccion():
         _anular(factura_id, f"Refacturada: {motivo}")
         db.ejecutar("""UPDATE lectura SET consumo_facturado = %s, metodo = 'ajustado',
@@ -158,9 +220,30 @@ def refacturar(factura_id, consumo_correcto, motivo, lectura_actual=None):
         l = _lecturas_para_facturar("l.id = %s", (f["lectura_id"],))[0]
         nuevo_id, numero = _facturar_lectura(l, f["periodo_id"], f["fecha_emision"], f["fecha_vencimiento"],
                                              f["fecha_limite_recargo"], f["dias_consumo"],
-                                             param_dec("tasa_mora_mensual", "0"))
+                                             param_dec("tasa_mora_mensual", "0"), original=original)
         auditar("refacturar", f"Factura {f['numero']} -> {numero} ({pe['periodo']}): {f['consumo_m3']} -> {consumo_correcto} m³. {motivo}")
-    return nuevo_id
+        aviso = _ajustar_mes_siguiente(f, lectura_actual, numero) if lectura_actual is not None else None
+    return nuevo_id, aviso
+
+
+def _ajustar_mes_siguiente(f, lectura_actual, numero):
+    """Si se corrigió la lectura final de un mes, el mes siguiente debe arrancar de ese valor."""
+    from .lecturas import recalcular_lectura
+    actual = db.uno("SELECT * FROM lectura WHERE id = %s", (f["lectura_id"],))
+    sig = db.uno(
+        """SELECT l.*, pe.periodo, pe.estado AS estado_periodo FROM lectura l JOIN periodo pe ON pe.id = l.periodo_id
+           WHERE l.medidor_id = %s AND pe.periodo > (SELECT periodo FROM periodo WHERE id = %s)
+           ORDER BY pe.periodo LIMIT 1""", (actual["medidor_id"], f["periodo_id"]))
+    if not sig or int(sig["lectura_anterior"]) == int(lectura_actual):
+        return None
+    if sig["estado_periodo"] != "abierto":
+        return (f"Ojo: la factura de {sig['periodo']} ya salió con lectura anterior {sig['lectura_anterior']}. "
+                f"Revísela y corríjala también (ahora debería arrancar en {lectura_actual}).")
+    db.ejecutar("UPDATE lectura SET lectura_anterior = %s WHERE id = %s", (int(lectura_actual), sig["id"]))
+    recalcular_lectura(sig["id"], f"La lectura anterior cambió de {sig['lectura_anterior']} a {lectura_actual} "
+                                  f"por la corrección de la factura (nueva {numero}). Revise el consumo.")
+    return (f"La lectura de {sig['periodo']} ahora arranca en {lectura_actual}"
+            + (" y quedó para revisar." if sig["estado"] != "pendiente" else "."))
 
 
 def _anular(factura_id, motivo):
@@ -169,7 +252,8 @@ def _anular(factura_id, motivo):
         raise ErrorNegocio("La factura no existe o ya está anulada.")
     if Decimal(f["pagado"]) > 0:
         raise ErrorNegocio("La factura tiene pagos aplicados: anule primero los pagos.")
-    db.ejecutar("UPDATE factura SET estado = 'anulada', motivo_anulacion = %s WHERE id = %s", (motivo[:200], factura_id))
+    db.ejecutar("UPDATE factura SET estado = 'anulada', motivo_anulacion = %s, anulada_en = NOW() WHERE id = %s",
+                (motivo[:200], factura_id))
     db.ejecutar("UPDATE cargo_adicional SET factura_id = NULL WHERE factura_id = %s", (factura_id,))
     liberar_cuotas(factura_id)
     return f
@@ -219,6 +303,8 @@ def factura_completa(factura_id):
     if not f:
         return None
     f["detalle"] = db.todos("SELECT * FROM factura_detalle WHERE factura_id = %s ORDER BY orden", (factura_id,))
+    f["lectura"] = db.uno("""SELECT consumo, consumo_promedio_descontado, consumo_retirado, lectura_retiro
+                             FROM lectura WHERE id = %s""", (f["lectura_id"],)) if f["lectura_id"] else None
     f["ultimo_pago"] = db.uno(
         """SELECT fecha, valor FROM pago WHERE predio_id = %s AND estado = 'aplicado' AND fecha <= %s
            ORDER BY fecha DESC, id DESC LIMIT 1""", (f["predio_id"], f["fecha_emision"]))

@@ -2,6 +2,7 @@
 from decimal import Decimal
 from pathlib import Path
 
+from flask import current_app, has_app_context
 from reportlab.lib.colors import HexColor
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -37,10 +38,15 @@ GRIS_LINEA = HexColor("#c9d3db")
 ROJO = HexColor("#b5471b")
 
 
+def _carpeta_datos():
+    # La misma carpeta donde Configuración guarda las imágenes (puede no ser la de Config si la app usa otra base).
+    return Path(current_app.config["CARPETA_DATOS"] if has_app_context() else Config.CARPETA_DATOS)
+
+
 def logo():
     """Logo para los PDF: el que se suba en Configuración (datos/logo.*) o, si no hay, el oficial de ASDAR."""
     for nombre in ("logo.png", "logo.jpg", "logo.jpeg"):
-        ruta = Path(Config.CARPETA_DATOS) / nombre
+        ruta = _carpeta_datos() / nombre
         if ruta.exists():
             return str(ruta)
     incluido = Path(__file__).resolve().parent.parent / "static" / "marca" / "logo.png"
@@ -50,7 +56,7 @@ def logo():
 def imagen_opcional(*nombres):
     """Devuelve la ruta de la primera imagen que exista en la carpeta datos/."""
     for nombre in nombres:
-        ruta = Path(Config.CARPETA_DATOS) / nombre
+        ruta = _carpeta_datos() / nombre
         if ruta.exists():
             return str(ruta)
     return None

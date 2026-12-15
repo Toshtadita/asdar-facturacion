@@ -250,6 +250,8 @@ def test_medidor_en_cuotas_sale_en_la_factura(app):
         f = db.uno("""SELECT f.* FROM factura f JOIN v_factura_saldo v ON v.id = f.id
                       WHERE v.pagado = 0 AND f.estado = 'emitida'
                         AND NOT EXISTS (SELECT 1 FROM financiacion fi WHERE fi.predio_id = f.predio_id)
+                        AND EXISTS (SELECT 1 FROM lectura l JOIN periodo pe ON pe.id = l.periodo_id
+                                    WHERE l.predio_id = f.predio_id AND pe.estado = 'abierto')
                       ORDER BY f.id DESC LIMIT 1""")
     r = c.post(f"/suscriptores/predio/{f['predio_id']}/financiar",
                data={"csrf_token": token, "financiar_cuotas": "6", "financiar_valor": "250000",
@@ -263,17 +265,26 @@ def test_medidor_en_cuotas_sale_en_la_factura(app):
         cuotas = [x["valor"] for x in db.todos("SELECT valor FROM financiacion_cuota WHERE financiacion_id = %s ORDER BY numero", (fi["id"],))]
         assert db.valor("SELECT COUNT(*) FROM financiacion WHERE predio_id = %s", (f["predio_id"],)) == 1
     assert len(cuotas) == 6 and sum(cuotas) == Decimal(250000) and cuotas[0] == Decimal(41600)
-    # Al corregir (refacturar) la factura, la nueva incluye la cuota 1 de 6
+    # Al corregir (refacturar) una factura ya emitida, NO se le mete la cuota nueva: la corrección conserva
+    # lo que la factura tenía (quinta revisión). La cuota 1 de 6 sale en la factura del mes abierto.
     c.post(f"/facturacion/{f['id']}/corregir", data={"consumo": str(f["consumo_m3"]), "motivo": "Prueba de cuotas",
                                                      "csrf_token": token})
     with app.app_context():
         nueva = db.uno("SELECT * FROM factura WHERE predio_id = %s AND periodo_id = %s AND estado = 'emitida'",
                        (f["predio_id"], f["periodo_id"]))
-        renglon = db.uno("SELECT * FROM factura_detalle WHERE factura_id = %s AND concepto = 'cuota_medidor'", (nueva["id"],))
+        assert not db.uno("SELECT id FROM factura_detalle WHERE factura_id = %s AND concepto = 'cuota_medidor'",
+                          (nueva["id"],))
+        assert nueva["total_periodo"] == f["total_periodo"]
+    with app.test_request_context():
+        from app.servicios import prefacturacion as pre
+        abierto = db.valor("""SELECT pe.id FROM periodo pe JOIN lectura l ON l.periodo_id = pe.id
+                              WHERE pe.estado = 'abierto' AND l.predio_id = %s""", (f["predio_id"],))
+        _, prefacturas, _, _ = pre.simular(abierto)
+        mia = next(x for x in prefacturas if x["predio_id"] == f["predio_id"])
+        renglon = next(r for r in mia["detalle"] if r["concepto"] == "cuota_medidor")
         assert renglon["descripcion"] == "Cuota medidor 1 de 6" and renglon["valor"] == Decimal(41600)
-        assert nueva["total_periodo"] == f["total_periodo"] + Decimal(41600)
     html = c.get(f"/suscriptores/predio/{f['predio_id']}").get_data(as_text=True)
-    assert "1 de 6 facturadas" in html
+    assert "0 de 6 facturadas" in html
     assert c.get(f"/facturacion/{nueva['id']}/pdf").data.startswith(b"%PDF")
     # Si se anula esa factura, la cuota 1 queda libre otra vez
     c.post(f"/facturacion/{nueva['id']}/anular", data={"motivo": "Prueba de anulación", "csrf_token": token})
@@ -358,14 +369,105 @@ def test_informe_contable_cuadra(app):
         primero = db.valor("SELECT MIN(fecha_emision) FROM factura")
         inf = contable.informe_mes(primero.year, primero.month)
         m = inf["movimiento"]
-        assert m["cartera_inicio"] + m["facturado"] - m["aplicado"] == m["cartera_cierre"]
+        assert m["cartera_inicio"] + m["facturado"] + m["ajustes"] - m["aplicado"] == m["cartera_cierre"]
         assert sum(c["valor"] for c in inf["conceptos"]) == m["facturado"]
         assert sum(e["valor"] for e in inf["edades"]) == m["cartera_cierre"]
         anual = contable.informe_anio(date.today().year)
-        assert sum(x["facturado"] for x in anual["meses"]) == anual["movimiento"]["facturado"]
+        for x in anual["meses"]:
+            assert x["cartera_inicio"] + x["facturado"] + x["ajustes"] - x["aplicado"] == x["cartera_cierre"]
     html = c.get(f"/reportes/contable?tipo=mes&mes={primero:%Y-%m}").get_data(as_text=True)
     assert "Informe para la contadora" in html and "Cartera al cierre" in html
     assert "Mes a mes" in c.get("/reportes/contable?tipo=anio").get_data(as_text=True)
     r = c.get(f"/reportes/contable?tipo=anio&anio={date.today().year}&excel=1")
     libro = load_workbook(io.BytesIO(r.data))
     assert libro.sheetnames == ["Resumen", "Facturación", "Recaudo", "Cartera", "Mes a mes"]
+
+
+def test_correcciones_de_la_revision(app):
+    """1) La factura cobra el neto si había anticipo. 2) El portal muestra la misma deuda que caja.
+    4) La base no deja registrar dos veces un comprobante activo. 5) Un mes cerrado no cambia al anular después."""
+    import pymysql
+    import pytest
+    from datetime import date
+    from app import db
+    from app.servicios import contable, prefacturacion as pre
+    from app.servicios.pagos import deuda_predio
+    c = app.test_client()
+    token = entrar(c)
+    with app.app_context():
+        abierto = db.valor("SELECT id FROM periodo WHERE estado = 'abierto' LIMIT 1")
+        predio = db.valor("""SELECT l.predio_id FROM lectura l WHERE l.periodo_id = %s AND NOT EXISTS
+                             (SELECT 1 FROM v_factura_saldo v WHERE v.predio_id = l.predio_id AND v.saldo > 0)
+                             ORDER BY l.predio_id LIMIT 1""", (abierto,))
+    # 1. Anticipo: paga antes de que salga la factura
+    r = c.post(f"/caja/cobrar/{predio}", data={"csrf_token": token, "valor": "5000", "medio": "efectivo_oficina"})
+    assert r.status_code == 302
+    with app.test_request_context():
+        _, prefacturas, _, _ = pre.simular(abierto)
+        f = next(x for x in prefacturas if x["predio_id"] == predio)
+        assert f["anticipo_aplicado"] == 5000
+        assert f["total_a_pagar"] == f["total_periodo"] + f["saldo_anterior"] - 5000
+        assert db.valor("SELECT COUNT(*) FROM factura WHERE predio_id = %s AND periodo_id = %s", (predio, abierto)) == 0
+    # 2. Portal = caja
+    with app.app_context():
+        deudor = db.uno("""SELECT p.id, p.codigo, s.numero_documento AS documento FROM v_factura_saldo v JOIN predio p ON p.id = v.predio_id
+                           JOIN suscriptor s ON s.id = p.suscriptor_id WHERE v.saldo > 0 LIMIT 1""")
+        deuda = deuda_predio(deudor["id"])
+    portal = app.test_client()
+    html = portal.get("/portal/").get_data(as_text=True)
+    tok = html.split('name="csrf_token" value="')[1].split('"')[0]
+    html = portal.post("/portal/", data={"csrf_token": tok, "codigo": deudor["codigo"],
+                                         "documento": deudor["documento"]}, follow_redirects=True).get_data(as_text=True)
+    assert f"{int(deuda):,}".replace(",", ".") in html
+    # 4. Comprobante único en la base de datos (aunque dos cajeros pasen la revisión al mismo tiempo)
+    with app.app_context():
+        sql = """INSERT INTO pago (numero_recibo, predio_id, fecha, valor, medio, referencia)
+                 VALUES (%s, %s, CURDATE(), 1000, 'transferencia', 'REF-CARRERA-1')"""
+        db.ejecutar(sql, (990001, predio))
+        with pytest.raises(pymysql.err.IntegrityError):
+            db.ejecutar(sql, (990002, predio))
+        db.con().rollback()
+    # 5. Cierre estable: cerrado el mes, anular hoy uno de sus recibos no lo cambia; sale como ajuste después
+    with app.app_context():
+        viejo = db.uno("""SELECT * FROM pago WHERE estado = 'aplicado' AND fecha < DATE_FORMAT(CURDATE(), '%Y-%m-01')
+                          ORDER BY fecha DESC LIMIT 1""")
+        antes = contable.informe_mes(viejo["fecha"].year, viejo["fecha"].month)["movimiento"]
+    r = c.post("/reportes/contable/cierre", data={"csrf_token": token, "mes": f"{viejo['fecha']:%Y-%m}"})
+    assert r.status_code == 302
+    import time as _t
+    _t.sleep(1.1)  # la anulación queda después del cierre
+    c.post(f"/caja/recibo/{viejo['id']}/anular", data={"csrf_token": token, "motivo": "Prueba de cierre estable"})
+    with app.app_context():
+        assert db.valor("SELECT estado FROM pago WHERE id = %s", (viejo["id"],)) == "anulado"
+        despues = contable.informe_mes(viejo["fecha"].year, viejo["fecha"].month)["movimiento"]
+        assert antes == despues
+        f = viejo["fecha"]
+        siguiente = date(f.year + (f.month == 12), f.month % 12 + 1, 1)
+        sig = contable.informe_mes(siguiente.year, siguiente.month)
+        assert sig["movimiento"]["ajustes"] > 0
+        assert any(p["numero_recibo"] == viejo["numero_recibo"] for p in sig["pagos_anulados"])
+        m = sig["movimiento"]
+        assert m["cartera_inicio"] + m["facturado"] + m["ajustes"] - m["aplicado"] == m["cartera_cierre"]
+
+
+def test_agente_whatsapp_entrega_factura(app):
+    from app import db
+    from app.seguridad import limitador
+    c = app.test_client()
+    with app.app_context():
+        f = db.uno("""SELECT p.codigo, s.numero_documento FROM factura f JOIN predio p ON p.id = f.predio_id
+                      JOIN suscriptor s ON s.id = p.suscriptor_id WHERE f.estado = 'emitida' LIMIT 1""")
+    datos = {"codigo": f["codigo"], "documento": f["numero_documento"], "telefono": "573000000000"}
+    app.config["AGENTE_TOKEN"] = ""
+    assert c.post("/api/agente/factura", json=datos).status_code == 404  # sin clave configurada no existe
+    app.config["AGENTE_TOKEN"] = "clave-agente"
+    assert c.post("/api/agente/factura", json=datos, headers={"Authorization": "Bearer otra"}).status_code == 401
+    ok = {"Authorization": "Bearer clave-agente"}
+    r = c.post("/api/agente/factura", json=datos, headers=ok)
+    assert r.status_code == 200 and r.data.startswith(b"%PDF") and r.headers["X-Factura-Numero"]
+    malo = dict(datos, documento="000", telefono="573111111111")
+    for _ in range(5):
+        assert c.post("/api/agente/factura", json=malo, headers=ok).status_code == 404
+    assert c.post("/api/agente/factura", json=malo, headers=ok).status_code == 429
+    limitador.reiniciar()
+    app.config["AGENTE_TOKEN"] = ""

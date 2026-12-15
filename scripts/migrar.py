@@ -11,6 +11,8 @@ import re
 import sys
 from pathlib import Path
 
+import pymysql
+
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
@@ -18,6 +20,17 @@ from app.config import Config  # noqa: E402
 from app.db import conectar  # noqa: E402
 
 CARPETA = RAIZ / "base_de_datos"
+
+# Errores que significan "esto ya estaba hecho": permiten reanudar un archivo que se quedó a mitad
+# (MySQL/MariaDB no deshacen los ALTER TABLE si una sentencia posterior falla).
+YA_EXISTE = {
+    1050: "la tabla ya existe",
+    1060: "la columna ya existe",
+    1061: "el índice ya existe",
+    1826: "la llave foránea ya existe",
+    3822: "la regla CHECK ya existe",
+    1022: "la llave ya existe",
+}
 
 
 def dividir_sentencias(texto):
@@ -102,11 +115,35 @@ def migrar(config=None, mostrar=print):
                     continue
                 mostrar(f"  + Aplicando {ruta.name} ...")
                 for sentencia in dividir_sentencias(ruta.read_text(encoding="utf-8")):
-                    cur.execute(sentencia)
+                    try:
+                        cur.execute(sentencia)
+                    except (pymysql.err.OperationalError, pymysql.err.InternalError,
+                            pymysql.err.ProgrammingError, pymysql.err.IntegrityError) as e:
+                        codigo = e.args[0] if e.args else None
+                        if codigo == 1005 and "121" in str(e):  # MariaDB: llave foránea con ese nombre ya existe
+                            codigo = 1826
+                        if codigo in YA_EXISTE:
+                            mostrar(f"      (se omite: {YA_EXISTE[codigo]})")
+                            continue
+                        db.rollback()
+                        raise RuntimeError(
+                            f"No se pudo aplicar {ruta.name}: {e.args[-1] if e.args else e}. "
+                            "No se perdió información; corrija el problema y vuelva a abrir el programa: "
+                            "la actualización continúa donde quedó.") from e
                 cur.execute("INSERT INTO schema_migracion (archivo) VALUES (%s)", (ruta.name,))
             db.commit()
             nuevos += 1
         mostrar(f"Listo. Migraciones nuevas aplicadas: {nuevos}")
+        with db.cursor() as cur:
+            cur.execute("SHOW COLUMNS FROM pago LIKE 'referencia_duplicada'")
+            if cur.fetchone():
+                cur.execute("""SELECT numero_recibo, medio, referencia FROM pago
+                               WHERE referencia_duplicada = 1 AND estado = 'aplicado' ORDER BY numero_recibo""")
+                repetidos = cur.fetchall()
+                if repetidos:
+                    mostrar(f"  [REVISAR] {len(repetidos)} recibos tienen un comprobante que ya estaba en otro recibo: "
+                            + ", ".join(str(r["numero_recibo"]) for r in repetidos[:20])
+                            + ". Están en Caja → Comprobantes repetidos.")
         return nuevos
     finally:
         db.close()

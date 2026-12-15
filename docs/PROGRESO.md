@@ -27,6 +27,38 @@ Probado sobre MariaDB 10.11 (la versión de la oficina) con 37 pruebas automáti
 | Pagos | En la oficina; también podría ser en el banco |
 | Consecutivos | Factura sigue en 42636, recibo en 14771 (después de ZoftKrates) |
 
+## Facturas reales ene–nov 2026 (15-dic-2026)
+
+`scripts/leer_facturas_zoftkrates.py` pasa los PDF de ZoftKrates (los dos formatos) a CSV: 3.073 facturas,
+resultado en `datos/importacion/facturas2026.csv` (no se sube a Git).
+
+- Tarifa estrato 1 real por mes: **ene** básico $1.400 · complementario $1.500 · suntuario $1.700;
+  **feb–mar** $1.600 · $1.500 · $1.700; **abr en adelante** $1.600 · $1.600 · $1.700. Cargo fijo $7.000 todo el año.
+- Nov-2026: 279 predios, 126 con deuda, cartera $21.819.700, 70 con 3 o más cuotas vencidas.
+- Error de ZoftKrates: la factura 42915 (nov) tomó lectura anterior 0 en vez de 175 y cobró 183 m³ ($314.100).
+- Faltan en las facturas, y se necesitan para cargar el sistema: cédula del suscriptor y ruta/sector de cada predio.
+
+### Carga en la base de la oficina (15-dic-2026)
+
+```
+python scripts/leer_facturas_zoftkrates.py CARPETA_PDF datos/importacion/facturas2026.csv
+python scripts/importar_zoftkrates.py datos/importacion/facturas2026.csv     (solo en una base sin predios)
+python scripts/completar_datos_oficina.py datos/importacion/datos_para_la_oficina.xlsx   (cuando la oficina lo llene)
+```
+
+- Cargados en `asdar_facturacion`: 296 predios (279 activos, 17 cuentas viejas de ZoftKrates como "retirado"),
+  3.073 facturas con su número original, lecturas de 11 meses y 1.747 pagos.
+- Los pagos se deducen de las facturas (lo que debía menos lo que pasó a la siguiente), van con medio "otro",
+  recibos 1–1747 y la nota "Pago(s) registrado(s) en ZoftKrates". Varios pagos del mismo mes quedan como uno.
+- La deuda anterior a 2026 va como renglón "Saldo pendiente anterior (ZoftKrates)" en la primera factura de cada predio,
+  por eso enero suma $26,6 millones facturados en vez de $9,2 millones.
+- Comprobado: la deuda de cada predio es igual a la de su última factura de ZoftKrates. Activos: $31.341.300.
+- Tarifas históricas cargadas con su fecha (ene, feb y abr de 2026). Consecutivos: factura 43194, recibo 14771.
+- Suscriptores con documento provisional `PEND-0001…` (el portal no deja entrar con ellos) y ruta "Sin asignar".
+- Lo que falta de la oficina está en `datos/importacion/datos_para_la_oficina.xlsx` (hojas Instrucciones, Completar y Revisar).
+- Antes de facturar diciembre: corregir la factura 42915 (lectura anterior 0) con Refacturar, confirmar los 10 predios a los
+  que ZoftKrates les quitó el medidor en octubre, y registrar los pagos recibidos desde el 30-nov.
+
 ## Decisiones de diseño (para explicar en la presentación)
 
 1. **Suscriptor ≠ predio.** La factura es del predio; una persona puede tener varios.
@@ -113,8 +145,62 @@ Probado sobre MariaDB 10.11 (la versión de la oficina) con 37 pruebas automáti
 - **Reportes → Informe para la contadora**, mensual o anual: movimiento de cartera (inicio + facturado − recaudo aplicado = cierre, siempre cuadra), facturado por concepto y por clase de uso, recaudo por medio de pago, abonos vs pagos totales, cartera por edades, numeración usada y anulaciones. Se descarga en Excel (hojas Resumen, Facturación, Recaudo, Cartera y, en el anual, Mes a mes) o se imprime/guarda en PDF. Requiere `openpyxl` (está en requirements.txt).
 - **Tema oscuro:** botón de la luna en el encabezado; se guarda en cada equipo. Al imprimir siempre sale en claro.
 
+## Correcciones de la revisión de código (diciembre 2026)
+
+1. **Anticipos en la factura:** si el suscriptor tenía saldo a favor, la factura lo descuenta al emitirse; el total, el desprendible y el código de barras muestran el neto. Columna `factura.anticipo_aplicado`.
+2. **Portal:** la deuda se calcula igual que en caja (todas las facturas), no solo con las 12 que se muestran.
+3. **App del celular:** las lecturas sin enviar que ya no vienen en la ruta descargada no se borran; quedan marcadas "fuera de su ruta" hasta enviarlas o que la oficina resuelva.
+4. **Comprobantes:** la base de datos impide registrar dos veces el mismo comprobante de banco o transferencia activo (columna generada `referencia_activa` única), aunque dos cajeros lo hagan a la vez.
+5. **Cierre contable:** el administrador cierra el mes desde el informe para la contadora. Un mes cerrado no cambia; lo que se anule o registre después aparece como **ajuste** en el mes siguiente. Se guardan `anulada_en`, `anulado_en` y la fecha de cada aplicación de pago.
+
+## Segunda revisión de código (diciembre 2026)
+
+1. **Promedio ya cobrado:** cuando vuelve a haber lectura real después de meses cobrados por promedio, se descuenta lo que ya se cobró (columna `lectura.consumo_promedio_descontado`); la factura lo explica ("Medido 20 m³ − 10 m³ ya cobrados por promedio").
+2. **Fecha de emisión:** se elige y se confirma en la pre-facturación; al liquidar se usa esa fecha y no se puede cambiar (si se cambia, hay que confirmar de nuevo).
+3. **Cambio de medidor con el mes abierto:** se pide la lectura con la que se retira el viejo (o se usa la que ya tomó el lector). Ese consumo se conserva (`lectura.consumo_retirado`) y se suma a lo que marque el nuevo.
+4. **Corrección de la lectura final de un mes:** el mes siguiente arranca en el valor corregido; si ya tenía lectura, queda para revisar con la explicación. Si ese mes ya está liquidado, se avisa.
+5. **Predios nuevos:** entran al periodo abierto al crearlos, y la pre-facturación y la liquidación los agregan y los listan por código antes de cerrar.
+
+## Tercera revisión de código (diciembre 2026)
+
+- Caja: el valor recibido se lee sin ambigüedad (`19.800`, `19.800,00`, `$ 19.800` = $19.800). Si se escribe algo dudoso como `19,800` o `19800.00`, la caja no cobra y pide corregirlo.
+- Dos cajeros cobrando el mismo predio a la vez: el segundo espera al primero y ve la deuda ya descontada (bloqueo del predio y lectura de lo último guardado).
+- Actualización (migración 17): los comprobantes repetidos se marcan antes de crear la regla de "comprobante único"; al terminar se listan los recibos para que la oficina los revise. Si la actualización se corta, al volver a abrir continúa donde quedó (cada cambio de tabla va por separado).
+- Cartas de cobro: el valor del texto y el total de la tabla son el mismo, calculado a la fecha de impresión.
+- Acuerdos de pago: si se anula el pago que los cumplió, vuelven a quedar vigentes.
+- Celular: corregir solo la nota o la foto de una lectura sí se guarda; las fotos que no se usan se borran.
+- La hora de la lectura se guarda en hora de Colombia.
+
+## App del celular: orden libre y nada se pierde
+
+- El lector puede empezar el sector por cualquier lado. Después de guardar, la app sigue en el sentido en que va caminando (si va bajando, sigue bajando); si por ese lado ya no falta ninguno, sigue con el más cercano del otro lado.
+- Lo que se escribe en un predio (lectura, novedad, nota, foto) queda guardado en el celular aunque se toque Volver, se abra otro predio, se cierre la app o se apague el teléfono. En la lista aparece como "a medias" y al abrirlo se recupera.
+- Volver a descargar la ruta no borra ni lo que está sin enviar ni lo que está a medias.
+- La foto es opcional: ya no aparece la ventana "¿Guardar sin foto?". Si la lectura tiene alerta, solo sale un aviso sugiriendo la foto.
+- Al volver a la lista queda donde iba (no salta al principio).
+
+## Cuarta revisión de código (diciembre 2026)
+
+- Valores escritos: una sola regla para toda la app (`app/core/numeros.py`): 19800, 19.800, 19.800,00, 1600.00 y 1.600,50 se leen bien; lo ambiguo (19,800) se rechaza con un mensaje. Se usa en caja, cargos adicionales, tarifas, valor del medidor y parámetros.
+- Predios nuevos: entran a un mes solo si el servicio empezó antes del corte (día de lectura, sin pasar del fin de mes). Un predio que empieza el 2 de diciembre ya no recibe la factura de noviembre.
+- Pagos: no se aceptan con fecha futura. El tablero solo suma pagos hasta hoy y Caja lista los recibos con fecha futura que se hayan registrado antes.
+- Librerías: al arrancar, el programa instala solo las que falten (por ejemplo openpyxl para el Excel).
+- Parámetros: se validan antes de guardar (no vacíos, rango, consecutivos mayores al último usado). Si alguno queda mal en la base, la app usa el valor por defecto y no se cae.
+- Pre-factura: el PDF borrador usa la misma fecha de emisión que la pantalla.
+- Confirmación: guarda el total a pagar de cada predio. Si antes de liquidar entra un pago o abono, la pantalla de liquidar muestra predio por predio cuánto cambió y pide marcar una casilla para emitir.
+- Reporte de suntuario: solo lo que pasa del límite complementario (sale del renglón "Consumo suntuario" de cada factura).
+- Acuerdos de pago: cuotas en pesos enteros que suman exacto la deuda (ej. 6 de $19.257 y la última de $19.258).
+
+## Quinta revisión de código (diciembre 2026)
+
+- Corregir una factura vieja (refacturar) conserva todo lo que no es consumo: los mismos cargos, cuotas, intereses y deuda anterior de la original. Un cargo registrado en diciembre ya no se mete en una corrección de octubre; queda para la próxima factura. En la liquidación normal solo entran los cargos registrados hasta la fecha de emisión.
+- Predios que empezaron después del corte: su lectura no se puede aprobar ni facturar (aunque ya estuviera registrada o aprobada por una versión anterior). En Lecturas aparece «Sacar del mes» y la liquidación lo exige antes de emitir. Ninguna factura se emite con fecha anterior al inicio del servicio.
+- Respaldo completo: un .zip con la base de datos y los archivos (fotos, logo y QR). `scripts\respaldo.py --restaurar ARCHIVO.zip` recupera ambos (antes guarda un respaldo de lo actual).
+- Demo y oficina con carpetas separadas: demo.bat usa datos_demo\. Cada carpeta queda marcada con su base; si dos bases intentan usar la misma, el programa no arranca y lo explica. Las pruebas usan datos_pruebas\.
+- Pruebas: la fecha de corte siempre es fecha (también en MySQL 8) y la prueba del PDF ya no necesita programas externos (sirve en Windows).
+
 ## Cómo verificar que todo funciona
 
 ```powershell
-python -m pytest pruebas -q     # 44 pruebas
+python -m pytest pruebas -q     # 66 pruebas
 ```

@@ -31,6 +31,29 @@ def ip_local():
         return "127.0.0.1"
 
 
+# Librería que necesita el programa -> nombre con que se importa. Cuando una actualización agrega una
+# (por ejemplo openpyxl para el Excel de la contadora), el PC de la oficina la instala solo al arrancar.
+LIBRERIAS = {"flask": "flask", "pymysql": "pymysql", "cryptography": "cryptography", "reportlab": "reportlab",
+             "openpyxl": "openpyxl", "pillow": "PIL", "waitress": "waitress", "python-dotenv": "dotenv"}
+
+
+def revisar_librerias():
+    import importlib.util
+    faltan = [paquete for paquete, modulo in LIBRERIAS.items() if importlib.util.find_spec(modulo) is None]
+    if not faltan:
+        return
+    print(f"   Instalando librerías nuevas de esta versión: {', '.join(faltan)} ...")
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(RAIZ / "requirements.txt")])
+    importlib.invalidate_caches()
+    siguen = [p for p, m in LIBRERIAS.items() if importlib.util.find_spec(m) is None]
+    if r.returncode != 0 or siguen:
+        print(f"\n[AVISO] No se pudieron instalar: {', '.join(siguen or faltan)}.")
+        print("        Conecte el PC a internet y ejecute instalar.bat. El programa abre igual, pero lo que")
+        print("        dependa de esas librerías (por ejemplo el Excel contable) no funcionará hasta entonces.\n")
+    else:
+        print("   Listo.")
+
+
 def revisar_base():
     from app.config import Config
     from app.db import conectar
@@ -43,7 +66,13 @@ def revisar_base():
         input("Presione Enter para salir...")
         sys.exit(1)
     from scripts.migrar import migrar
-    migrar(mostrar=lambda m: print("   ", m))
+    try:
+        migrar(mostrar=lambda m: print("   ", m))
+    except RuntimeError as e:
+        print(f"\n[ERROR] {e}")
+        print("        Si no sabe cómo resolverlo, tome una foto de esta ventana y envíela a soporte.\n")
+        input("Presione Enter para salir...")
+        sys.exit(1)
 
 
 def servidor(puerto):
@@ -89,6 +118,7 @@ def abrir_ventana(url):
 
 
 def main():
+    revisar_librerias()  # antes de importar la app: la configuración ya usa python-dotenv
     from app.config import Config
     if not (RAIZ / ".env").exists():
         print("[ERROR] Falta el archivo .env. Ejecute primero instalar.bat (o copie configuracion_ejemplo.txt como .env).")
@@ -107,6 +137,17 @@ def main():
         return
     print("Revisando la base de datos...")
     revisar_base()
+    try:  # la demo y la oficina nunca comparten fotos, logo ni QR
+        from app import marcar_carpeta_datos
+        from app.config import carpeta_datos_para
+        carpeta = carpeta_datos_para(Config.DB_NOMBRE)
+        carpeta.mkdir(parents=True, exist_ok=True)
+        marcar_carpeta_datos(carpeta, Config.DB_NOMBRE)
+        print(f"   Archivos (fotos, logo, QR): {carpeta}")
+    except RuntimeError as e:
+        print(f"\n[ERROR] {e}\n")
+        input("Presione Enter para salir...")
+        sys.exit(1)
 
     hilo = threading.Thread(target=servidor, args=(puerto,), daemon=True)
     hilo.start()

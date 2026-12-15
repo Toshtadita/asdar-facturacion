@@ -93,6 +93,8 @@
           <div class="campo"><label>Lectura inicial</label><input name="lectura_inicial" type="number" min="0" value="0"></div>
           <div class="campo"><label>Fecha</label><input name="fecha" type="date" value="{{ hoy.isoformat() }}"></div>
           <div class="campo"><label>Motivo del cambio</label><input name="motivo" placeholder="Medidor dañado"></div>
+          <div class="campo"><label>Lectura con la que se retira el viejo</label><input name="lectura_retiro" type="number" min="0" placeholder="Lo que marca el medidor viejo">
+            <div class="ayuda">Así se cobra lo que consumió este mes con el medidor viejo.</div></div>
         </div>
         {{ campos_financiar_medidor() }}
         <button class="btn">Instalar medidor</button>
@@ -101,7 +103,7 @@
   </div>
   <div class="tarjeta">
     <h3>Cartera</h3>
-    {% for a in acuerdos %}<p>Acuerdo del {{ a.fecha|fecha }}: {{ a.numero_cuotas }} cuotas de {{ a.valor_cuota|pesos }} <span class="etq {{ 'verde' if a.estado == 'cumplido' else 'azul' if a.estado == 'vigente' else '' }}">{{ a.estado }}</span></p>{% endfor %}
+    {% for a in acuerdos %}<p>Acuerdo del {{ a.fecha|fecha }}: {{ a|acuerdo }} <span class="etq {{ 'verde' if a.estado == 'cumplido' else 'azul' if a.estado == 'vigente' else '' }}">{{ a.estado }}</span></p>{% endfor %}
     {% for av in avisos %}<p>Carta del {{ av.fecha|fecha }} ({{ av.facturas_vencidas }} facturas, {{ av.deuda|pesos }}) <span class="etq">{{ av.estado }}</span></p>{% endfor %}
     {% for n in novedades %}<p>{{ n.tipo|capitalize }} el {{ n.fecha|fecha }} · deuda {{ n.deuda|pesos }}</p>{% endfor %}
     {% if not acuerdos and not avisos and not novedades %}<p class="suave">Sin acuerdos ni cartas.</p>{% endif %}

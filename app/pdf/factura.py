@@ -6,6 +6,7 @@ Combina lo mejor de los dos formatos que usaba ASDAR:
 y corrige sus errores: la columna de consumo siempre muestra m³ (nunca pesos) y los días
 de consumo se calculan bien.
 """
+from decimal import Decimal
 import io
 
 from reportlab.graphics import renderPDF
@@ -146,10 +147,18 @@ def _factura(c, f, P):
         c.setFillColor(HexNegro)
         c.setFont(FB, 13)
         c.drawCentredString(cx, y3 - 33, valor)
+    nota = None
+    lec = f.get("lectura") or {}
     if f["metodo_consumo"] != "medido":
+        nota = METODO[f["metodo_consumo"]]
+    elif lec.get("consumo_promedio_descontado"):
+        nota = (f"Medido {lec['consumo']} m³ − {lec['consumo_promedio_descontado']} m³ ya cobrados por promedio")
+    elif lec.get("consumo_retirado"):
+        nota = f"Incluye {lec['consumo_retirado']} m³ del medidor retirado"
+    if nota:
         c.setFont(FI, 7)
-        c.setFillColor(ROJO)
-        c.drawRightString(ANCHO - M - 6, y3 - hf + 4, METODO[f["metodo_consumo"]])
+        c.setFillColor(ROJO if f["metodo_consumo"] != "medido" else AZUL)
+        c.drawRightString(ANCHO - M - 6, y3 - hf + 4, nota)
 
     # Liquidación
     y4 = y3 - hf - 12
@@ -208,26 +217,41 @@ def _factura(c, f, P):
     we = ANCHO - M - xe
     _caja(c, xe, y5 - hb, we, hb, "ESTADO DE CUENTA")
     abonos = f.get("abonos") or []
+    anticipo = Decimal(f.get("anticipo_aplicado") or 0)
     sin_pagar = f" ({f['facturas_vencidas']} sin pagar)" if f["facturas_vencidas"] else ""
+    # Renglones del estado de cuenta: (etiqueta, valor, color, raya debajo). La cuenta siempre se lee de arriba abajo.
+    filas = []
+    up = f.get("ultimo_pago")
     if abonos:
-        # La cuenta clara: deuda anterior - abonos = saldo anterior
+        # Deuda anterior - abonos = saldo anterior
         hubo_abono = any(a["tipo"] == "abono" for a in abonos)
         total_abonos = sum(a["aplicado"] for a in abonos)
-        _par(c, xe + 8, y5 - 28, "Deuda anterior", pesos(f["deuda_anterior"]), 128)
-        _par(c, xe + 8, y5 - 41, ("Abonos recibidos" if hubo_abono else "Pagos recibidos")
-             + (f" ({len(abonos)})" if len(abonos) > 1 else "") + " (se descuentan)", pesos(total_abonos), 128,
-             color=VERDE)
-        c.setStrokeColor(GRIS_LINEA)
-        c.line(xe + 8 + 128, y5 - 45, xe + we - 10, y5 - 45)
-        _par(c, xe + 8, y5 - 55, "Saldo anterior" + sin_pagar, pesos(f["saldo_anterior"]), 128)
+        filas.append(("Deuda anterior", pesos(f["deuda_anterior"]), None, False))
+        filas.append((("Abonos recibidos" if hubo_abono else "Pagos recibidos")
+                      + (f" ({len(abonos)})" if len(abonos) > 1 else "") + " (se descuentan)",
+                      pesos(total_abonos), VERDE, True))
+        filas.append(("Saldo anterior" + sin_pagar, pesos(f["saldo_anterior"]), None, False))
+    elif anticipo > 0:
+        filas.append(("Último pago", f"{up['fecha'].strftime('%d/%m/%Y')}  ·  {pesos(up['valor'])}" if up
+                      else "Sin pagos registrados", None, False))
+        filas.append(("Saldo anterior" + sin_pagar, pesos(f["saldo_anterior"]), None, False))
     else:
-        up = f.get("ultimo_pago")
-        _par(c, xe + 8, y5 - 28, "Último pago",
-             f"{up['fecha'].strftime('%d/%m/%Y')}  ·  {pesos(up['valor'])}" if up else "Sin pagos registrados", 128,
-             ancho_total=we - 12)
-        _par(c, xe + 8, y5 - 41, "Facturas anteriores sin pagar", f["facturas_vencidas"], 128)
-        _par(c, xe + 8, y5 - 55, "Saldo anterior", pesos(f["saldo_anterior"]), 128)
-    _par(c, xe + 8, y5 - 68, "Valor de este mes", pesos(f["total_periodo"]), 128)
+        filas.append(("Último pago", f"{up['fecha'].strftime('%d/%m/%Y')}  ·  {pesos(up['valor'])}" if up
+                      else "Sin pagos registrados", None, False))
+        filas.append(("Facturas anteriores sin pagar", f["facturas_vencidas"], None, False))
+        filas.append(("Saldo anterior", pesos(f["saldo_anterior"]), None, False))
+    filas.append(("Valor de este mes", pesos(f["total_periodo"]), None, False))
+    if anticipo > 0:
+        # Tenía saldo a favor: se descuenta y el total es lo que de verdad debe pagar
+        filas.append(("Saldo a favor (se descuenta)", pesos(anticipo), VERDE, False))
+    inicio = 28 if len(filas) <= 4 else 25
+    paso = (68 - inicio) / (len(filas) - 1) if len(filas) > 1 else 0
+    for k, (etiqueta, valor, color, raya) in enumerate(filas):
+        yy = y5 - inicio - paso * k
+        _par(c, xe + 8, yy, etiqueta, valor, 128, ancho_total=we - 12, color=color)
+        if raya:
+            c.setStrokeColor(GRIS_LINEA)
+            c.line(xe + 8 + 128, yy - min(4, paso * 0.3), xe + we - 10, yy - min(4, paso * 0.3))
     c.setFillColor(VERDE)
     c.roundRect(xe + 8, y5 - hb + 6, we - 16, 28, 5, stroke=0, fill=1)
     c.setFillColor(white)
@@ -247,6 +271,9 @@ def _factura(c, f, P):
     elif f["facturas_vencidas"] >= 3:
         mensajes.append(P.get("mensaje_deuda", "Usted tiene {facturas} facturas sin pagar.")
                         .replace("{facturas}", str(f["facturas_vencidas"])))
+    if anticipo > 0:
+        mensajes.append(f"Se descontaron {pesos(anticipo)} de saldo a favor (pagos anticipados). "
+                        "El total a pagar ya tiene ese descuento.")
     if abonos:
         detalle = "; ".join(f"{a['fecha'].strftime('%d/%m/%Y')} recibo {a['numero_recibo']} {pesos(a['aplicado'])}"
                             + (" (abono)" if a["tipo"] == "abono" else "") for a in abonos[:4])
@@ -305,14 +332,17 @@ def _factura(c, f, P):
     cargo_fijo = sum(r["valor"] for r in f["detalle"] if r["concepto"] == "cargo_fijo")
     consumo = sum(r["valor"] for r in f["detalle"] if r["concepto"].startswith("consumo_"))
     otros = f["total_periodo"] - cargo_fijo - consumo
-    for i, (et, v) in enumerate([("Cargo fijo", cargo_fijo), ("Consumo", consumo), ("Otros cargos", otros),
-                                 ("Saldo anterior", f["saldo_anterior"])]):
+    renglones = [("Cargo fijo", cargo_fijo), ("Consumo", consumo), ("Otros cargos", otros),
+                 ("Saldo anterior", f["saldo_anterior"])]
+    if Decimal(f.get("anticipo_aplicado") or 0) > 0:
+        renglones.append(("Saldo a favor", -Decimal(f["anticipo_aplicado"])))
+    for i, (et, v) in enumerate(renglones):
         c.setFont(F, 7.5)
         c.setFillColor(GRIS)
         c.drawString(xg, yd - 46 - 12 * i, et)
         c.setFont(FB, 8)
-        c.setFillColor(HexNegro)
-        c.drawRightString(xg + 112, yd - 46 - 12 * i, pesos(v))
+        c.setFillColor(VERDE if v < 0 else HexNegro)
+        c.drawRightString(xg + 112, yd - 46 - 12 * i, ("- " + pesos(-v)) if v < 0 else pesos(v))
 
     bx2 = ANCHO - M - 150
     c.setFillColor(VERDE)

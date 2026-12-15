@@ -11,14 +11,27 @@ except ImportError:  # python-dotenv es opcional
     pass
 
 
+BASE_OFICINA = "asdar_facturacion"
+
+
+def carpeta_datos_para(db_nombre=None):
+    """Carpeta de archivos (fotos, logo, QR, respaldos): datos/ para la base de la oficina, o la que diga
+    CARPETA_DATOS. demo.bat usa datos_demo/. Cada carpeta queda marcada con su base (ver marcar_carpeta_datos):
+    si la demo y la oficina intentaran compartir una, el programa no arranca."""
+    if os.getenv("CARPETA_DATOS"):
+        return Path(os.getenv("CARPETA_DATOS"))
+    return RAIZ / "datos"
+
+
 class Config:
     DB_HOST = os.getenv("DB_HOST", "localhost")
     DB_PORT = int(os.getenv("DB_PORT", "3306"))
     DB_USUARIO = os.getenv("DB_USUARIO", "asdar_app")
     DB_CLAVE = os.getenv("DB_CLAVE", "")
-    DB_NOMBRE = os.getenv("DB_NOMBRE", "asdar_facturacion")
+    DB_NOMBRE = os.getenv("DB_NOMBRE", BASE_OFICINA)
 
     SECRET_KEY = os.getenv("SECRET_KEY", "")
+    AGENTE_TOKEN = os.getenv("AGENTE_TOKEN", "")  # clave del agente de WhatsApp; vacía = desactivado
     PUERTO = int(os.getenv("PUERTO", "8000"))
 
     # Dominios por los que se entra desde internet (Cloudflare Tunnel). En ellos solo se
@@ -35,5 +48,5 @@ class Config:
     PERMANENT_SESSION_LIFETIME = 8 * 3600
 
     # Carpeta para fotos de medidores y respaldos (fuera de Git)
-    CARPETA_DATOS = Path(os.getenv("CARPETA_DATOS", str(RAIZ / "datos")))
+    CARPETA_DATOS = carpeta_datos_para(DB_NOMBRE)
     MAX_CONTENT_LENGTH = 20 * 1024 * 1024  # 20 MB por petición (fotos)

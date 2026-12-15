@@ -8,7 +8,7 @@ from werkzeug.security import generate_password_hash
 
 from .. import db
 from ..servicios import ErrorNegocio
-from ..servicios.general import auditar
+from ..servicios.general import auditar, validar_parametro
 from . import entero, rol
 from ..seguridad import validar_clave
 
@@ -52,9 +52,18 @@ def guardar_parametros():
                 continue
             clave = clave[2:]
             anterior = db.valor("SELECT valor FROM parametro WHERE clave = %s", (clave,))
-            if anterior is not None and anterior != valor.strip():
-                db.ejecutar("UPDATE parametro SET valor = %s WHERE clave = %s", (valor.strip(), clave))
-                auditar("parametro", f"{clave}: '{anterior}' -> '{valor.strip()}'")
+            if anterior is None or anterior == valor.strip():
+                continue
+            valor = validar_parametro(clave, valor)  # si algo está mal no se guarda nada y se explica qué corregir
+            tabla = {"siguiente_numero_factura": ("factura", "numero", "factura"),
+                     "siguiente_numero_recibo": ("pago", "numero_recibo", "recibo")}.get(clave)
+            if tabla:
+                ultimo = db.valor(f"SELECT COALESCE(MAX({tabla[1]}), 0) FROM {tabla[0]}")
+                if int(valor) <= int(ultimo):
+                    raise ErrorNegocio(f"El siguiente número de {tabla[2]} debe ser mayor que el último usado ({ultimo}).")
+            if anterior != valor:
+                db.ejecutar("UPDATE parametro SET valor = %s WHERE clave = %s", (valor, clave))
+                auditar("parametro", f"{clave}: '{anterior}' -> '{valor}'")
                 cambios += 1
     flash(f"Parámetros guardados ({cambios} cambios).", "ok")
     volver = request.form.get("volver", "")

@@ -28,7 +28,7 @@ REPORTES = {
     "recaudo": "Recaudo por fechas y medio de pago",
     "pagos": "Pagos y abonos uno por uno",
     "cartera": "Cartera por antigüedad",
-    "consumos": "Consumos altos (suntuario) del periodo",
+    "consumos": "Consumo suntuario del periodo",
     "auditoria": "Registro de auditoría",
 }
 
@@ -65,14 +65,30 @@ def contable():
             import openpyxl  # noqa: F401
         except ImportError:
             from ..servicios import ErrorNegocio
-            raise ErrorNegocio("Falta una librería para el Excel. En la terminal ejecute: "
-                               ".venv\\Scripts\\pip install -r requirements.txt")
+            raise ErrorNegocio("Falta la librería del Excel (openpyxl). Cierre el programa y ábralo de nuevo con "
+                               "internet: se instala sola al arrancar. Si no, ejecute instalar.bat.")
         return Response(ct.excel(inf, parametros()),
                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f"attachment; filename={nombre_archivo}.xlsx"})
     anios = list(range(hoy.year, hoy.year - 6, -1))
     return render_template("reportes/contable.html", inf=inf, tipo=tipo, anio=anio,
                            mes=f"{anio}-{mes:02d}" if tipo != "anio" else hoy.strftime("%Y-%m"), anios=anios)
+
+
+@bp.route("/contable/cierre", methods=["POST"])
+@rol("admin")
+def cierre_contable():
+    from flask import flash, redirect, url_for
+    from ..servicios import contable as ct
+    anio, mes = map(int, request.form["mes"].split("-"))
+    if request.form.get("reabrir"):
+        ct.reabrir_mes(anio, mes)
+        flash("Se reabrió el mes: sus cifras vuelven a mostrar el estado actual.", "aviso")
+    else:
+        ct.cerrar_mes(anio, mes)
+        flash("Mes cerrado. Sus cifras ya no cambian; lo que se corrija después saldrá como ajuste el mes siguiente.",
+              "ok")
+    return redirect(url_for(".contable", tipo="mes", mes=f"{anio}-{mes:02d}"))
 
 
 @bp.route("/<nombre>")
@@ -143,13 +159,18 @@ def ver(nombre):
             e["deuda"] += f["deuda"]
         totales["edades"] = edades
     elif nombre == "consumos":
+        # Suntuario = lo que pasa del límite complementario de la tarifa con que se facturó (no del básico):
+        # se toma del renglón "Consumo suntuario" de cada factura, así el reporte cuadra con lo cobrado.
         columnas = [("codigo", "Código"), ("nombre", "Suscriptor"), ("direccion", "Dirección"), ("ruta", "Ruta"),
-                    ("consumo_m3", "Consumo m³"), ("metodo_consumo", "Método"), ("total_periodo", "Valor")]
+                    ("consumo_m3", "Consumo m³"), ("limite", "Suntuario desde (m³)"), ("m3_suntuario", "m³ suntuarios"),
+                    ("metodo_consumo", "Método"), ("total_periodo", "Valor")]
         filas = db.todos(
             """SELECT p.codigo, f.suscriptor_nombre AS nombre, f.direccion, f.ruta_nombre AS ruta,
-                      f.consumo_m3, f.metodo_consumo, f.total_periodo
+                      f.consumo_m3, t.limite_complementario_m3 + 1 AS limite,
+                      d.cantidad AS m3_suntuario, f.metodo_consumo, f.total_periodo
                FROM factura f JOIN predio p ON p.id = f.predio_id JOIN tarifa t ON t.id = f.tarifa_id
-               WHERE f.periodo_id = %s AND f.estado = 'emitida' AND f.consumo_m3 > t.limite_basico_m3
+               JOIN factura_detalle d ON d.factura_id = f.id AND d.concepto = 'consumo_suntuario' AND d.cantidad > 0
+               WHERE f.periodo_id = %s AND f.estado = 'emitida'
                ORDER BY f.consumo_m3 DESC""", (periodo_id,))
     elif nombre == "auditoria":
         columnas = [("creado_en", "Fecha"), ("usuario", "Usuario"), ("accion", "Acción"), ("detalle", "Detalle")]

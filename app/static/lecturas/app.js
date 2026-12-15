@@ -49,8 +49,10 @@ function aviso(texto, ms = 2600) {
   clearTimeout(aviso.t); aviso.t = setTimeout(() => (a.hidden = true), ms);
 }
 function mostrar(vista) {
+  if (!$('v-lista').hidden && vista !== 'v-lista') estado.scrollLista = window.scrollY;
   ['v-login', 'v-lista', 'v-detalle'].forEach((v) => ($(v).hidden = v !== vista));
-  window.scrollTo(0, 0);
+  // Al volver a la lista queda donde iba (no salta al principio)
+  window.scrollTo(0, vista === 'v-lista' ? (estado.scrollLista || 0) : 0);
 }
 async function llamar(ruta, opciones = {}) {
   const token = await BD.leer('token');
@@ -100,17 +102,30 @@ async function entrar() {
 async function descargar() {
   const locales = await BD.todas();
   const pendientes = locales.filter((l) => l.pendiente);
-  if (pendientes.length && !confirm(`Tiene ${pendientes.length} lecturas sin enviar. Se conservarán. ¿Descargar la ruta de nuevo?`)) return;
+  const borradores = Object.fromEntries(locales.filter((l) => l.borrador).map((l) => [l.id, l.borrador]));
+  const aMedias = Object.keys(borradores).length;
+  if ((pendientes.length || aMedias) && !confirm(`Tiene ${pendientes.length} lecturas sin enviar`
+      + (aMedias ? ` y ${aMedias} a medias` : '') + '. No se borra nada: se conservan. ¿Descargar la ruta de nuevo?')) return;
   const r = await llamar('/ruta');
   if (!r.periodo) { aviso(r.mensaje || 'No hay periodo abierto', 4000); }
   const porId = Object.fromEntries(pendientes.map((l) => [l.id, l]));
-  const nuevas = (r.lecturas || []).map((l) => porId[l.id] ? { ...l, ...porId[l.id], pendiente: true } : l);
-  await BD.reemplazar(nuevas);
+  const nuevas = (r.lecturas || []).map((l) => {
+    const n = porId[l.id] ? { ...l, ...porId[l.id], pendiente: true } : l;
+    // Lo escrito a medias se conserva, salvo que la lectura ya se haya registrado (en la oficina u otro celular)
+    if (borradores[l.id] && (n.pendiente || n.estado === 'pendiente')) n.borrador = borradores[l.id];
+    return n;
+  });
+  // Las lecturas sin enviar que ya no vienen en la ruta (cambió la asignación o el periodo) NO se borran:
+  // quedan en el celular, marcadas, hasta que el servidor confirme que las recibió o la oficina diga qué hacer.
+  const ids = new Set(nuevas.map((l) => l.id));
+  const huerfanas = locales.filter((l) => (l.pendiente || l.borrador) && !ids.has(l.id)).map((l) => ({ ...l, fuera_de_ruta: true }));
+  await BD.reemplazar([...nuevas, ...huerfanas]);
+  if (huerfanas.length) aviso(`Ojo: ${huerfanas.length} lecturas sin enviar o a medias ya no están en su ruta. Se guardaron; envíelas o avise a la oficina.`, 6000);
   await BD.escribir('periodo', r.periodo);
   await BD.escribir('ajustes', r.ajustes || {});
   await BD.escribir('descargado', r.descargado);
   await BD.escribir('usuario', r.usuario || null);
-  aviso(`Ruta descargada: ${nuevas.length} predios`);
+  if (!huerfanas.length) aviso(`Ruta descargada: ${nuevas.length} predios`);
 }
 
 // ---------- Lista ----------
@@ -119,6 +134,7 @@ async function iniciarLista() {
   estado.periodo = await BD.leer('periodo');
   estado.ajustes = (await BD.leer('ajustes')) || estado.ajustes;
   estado.usuario = (await BD.leer('usuario')) || null;
+  estado.ultimo = (await BD.leer('ultimo')) || null;
   const nombre = await BD.leer('nombre');
   $('subtitulo').textContent = nombre ? `Lector: ${nombre}` : 'Toma de lecturas';
   const rutas = [...new Map(estado.lecturas.map((l) => [l.ruta_id, l.ruta])).entries()];
@@ -139,6 +155,8 @@ function pintarLista() {
   const total = estado.lecturas.length, hechas = estado.lecturas.filter(hecha).length;
   $('r-total').textContent = total; $('r-hechas').textContent = hechas;
   $('r-pend').textContent = estado.lecturas.filter((l) => l.pendiente).length;
+  const medias = estado.lecturas.filter((l) => l.borrador && !l.pendiente).length;
+  $('r-medias').hidden = !medias; $('r-medias').textContent = medias ? `${medias} a medias (abiertas y sin guardar)` : '';
   $('r-barra').style.width = total ? (100 * hechas / total) + '%' : '0';
   const items = estado.lecturas.filter((l) =>
     (!ruta || String(l.ruta_id) === ruta) &&
@@ -146,7 +164,8 @@ function pintarLista() {
     (!q || [l.codigo, l.nombre, l.direccion, l.numero_serie].join(' ').toLowerCase().includes(q)));
   $('lista').innerHTML = items.map((l) => {
     let est = '<span class="pend">Falta</span>';
-    if (l.pendiente) est = `<span class="${l.alerta_local ? 'alerta' : 'pend'}">${l.lectura_actual ?? '—'}<br>sin enviar</span>`;
+    if (l.borrador && !l.pendiente) est = `<span class="pend">${l.borrador.lectura_actual || '—'}<br>a medias</span>`;
+    else if (l.pendiente) est = `<span class="${l.alerta_local || l.fuera_de_ruta ? 'alerta' : 'pend'}">${l.lectura_actual ?? '—'}<br>${l.fuera_de_ruta ? 'fuera de su ruta' : 'sin enviar'}</span>`;
     else if (l.estado === 'aprobada') est = `<span class="ok">✓ ${l.lectura_actual ?? '—'}<br>aprobada</span>`;
     else if (l.estado !== 'pendiente') est = `<span class="ok">✓ ${l.lectura_actual ?? '—'}${l.correcciones ? '<br>corregida' : ''}</span>`;
     return `<li data-id="${l.id}"><span class="orden">${l.orden_ruta}</span>
@@ -166,6 +185,11 @@ function abrir(id) {
   $('d-codigo').textContent = l.codigo; $('d-medidor').textContent = l.numero_serie;
   $('d-anterior').textContent = l.lectura_anterior + ' m³'; $('d-promedio').textContent = (l.promedio || '—') + ' m³';
   $('d-actual').value = l.lectura_actual ?? ''; $('d-novedad').value = l.novedad || 'ninguna'; $('d-obs').value = l.observacion || '';
+  const b = l.borrador && (l.estado === 'pendiente' || l.pendiente) ? l.borrador : null;
+  if (b) {  // lo que había escrito antes de salir de este predio
+    $('d-actual').value = b.lectura_actual ?? ''; $('d-novedad').value = b.novedad || 'ninguna'; $('d-obs').value = b.observacion || '';
+    if (b.foto) { estado.foto = b.foto; $('d-prev').src = b.foto; $('d-prev').hidden = false; }
+  }
   $('d-prev').hidden = !estado.foto; if (estado.foto) $('d-prev').src = estado.foto;
   $('d-error').textContent = ''; $('d-gps').textContent = 'Buscando ubicación…';
   $('d-motivo').value = l.motivo_correccion || '';
@@ -186,6 +210,7 @@ function abrir(id) {
   $('b-guardar').textContent = l.editar ? 'Guardar corrección' : 'Guardar lectura';
   revisar();
   mostrar('v-detalle');
+  if (b) aviso('Se recuperó lo que había escrito en este predio');
   if (!enviada) $('d-actual').focus();
   if (navigator.geolocation) {
     navigator.geolocation.getCurrentPosition(
@@ -221,6 +246,25 @@ function revisar() {
   return { actual, consumo, alerta };
 }
 
+// Lo que se va escribiendo queda guardado en el celular aunque se salga del predio, se cierre la app
+// o se apague el teléfono. Se vuelve "lectura" solo al tocar Guardar.
+let tBorrador = null;
+function guardarBorrador(inmediato = false) {
+  const l = estado.actual;
+  if (!l || $('b-guardar').hidden || estado.editando) return;
+  clearTimeout(tBorrador);
+  const hacer = async () => {
+    const b = { lectura_actual: $('d-actual').value.trim(), novedad: $('d-novedad').value,
+                observacion: $('d-obs').value.trim(), foto: estado.foto !== (l.foto || null) ? estado.foto : null };
+    const vacio = !b.lectura_actual && b.novedad === (l.novedad || 'ninguna') && b.observacion === (l.observacion || '') && !b.foto;
+    const igual = b.lectura_actual === String(l.lectura_actual ?? '') && b.novedad === (l.novedad || 'ninguna')
+                  && b.observacion === (l.observacion || '') && !b.foto;
+    if (vacio || igual) { if (l.borrador) { delete l.borrador; await BD.guardar(l); } return; }
+    l.borrador = b; await BD.guardar(l);
+  };
+  if (inmediato) return hacer(); tBorrador = setTimeout(hacer, 400);
+}
+
 // Reduce la foto a ~1280 px para que pese poco y se envíe rápido
 function comprimir(archivo) {
   return new Promise((ok, mal) => {
@@ -248,19 +292,29 @@ async function guardar() {
     $('d-error').textContent = `La lectura ${actual} es menor que la lectura anterior (${l.lectura_anterior} m³). Revise el número del medidor.`;
     return;
   }
-  if (alerta && !estado.foto && actual !== null && !confirm('Esta lectura tiene una alerta y no tiene foto. ¿Guardar sin foto?')) return;
   Object.assign(l, {
     lectura_actual: actual, novedad, observacion: $('d-obs').value.trim(), foto: estado.foto,
     latitud: estado.gps?.lat ?? l.latitud ?? null, longitud: estado.gps?.lng ?? l.longitud ?? null,
     tomada_en: new Date().toISOString(), pendiente: true, alerta_local: alerta,
     editar: corrigiendo || false, motivo_correccion: corrigiendo ? motivo : null,
   });
+  clearTimeout(tBorrador); delete l.borrador;
   estado.editando = false; $('b-guardar').textContent = 'Guardar lectura';
   await BD.guardar(l);
   aviso(corrigiendo ? 'Corrección guardada ✓' : 'Lectura guardada en el celular ✓');
-  // Pasa al siguiente predio de la misma ruta que falte
-  const siguiente = estado.lecturas.find((x) => x.ruta_id === l.ruta_id && x.orden_ruta > l.orden_ruta && !hecha(x));
+  // El lector puede empezar por cualquier lado del sector. La app sigue en el sentido en que va
+  // (si viene bajando, sigue bajando); si por ese lado ya no falta ninguno, sigue con el más cercano
+  // del otro lado, y cuando no falta ninguno en el sector vuelve a la lista.
+  const previo = estado.ultimo;
+  let sentido = previo && previo.ruta_id === l.ruta_id && l.orden_ruta < previo.orden ? -1 : 1;
+  estado.ultimo = { ruta_id: l.ruta_id, orden: l.orden_ruta };
+  BD.escribir('ultimo', estado.ultimo);
+  const hacia = (sent) => estado.lecturas
+    .filter((x) => x.ruta_id === l.ruta_id && (x.orden_ruta - l.orden_ruta) * sent > 0 && !hecha(x))
+    .sort((a, b) => (a.orden_ruta - b.orden_ruta) * sent)[0];
+  const siguiente = hacia(sentido) || hacia(-sentido);
   if (siguiente) abrir(siguiente.id); else { pintarLista(); mostrar('v-lista'); }
+  if (alerta && !estado.foto && actual !== null) aviso('Guardada. Tenía alerta: si puede, vuelva a abrirla y tome una foto (no es obligatoria).', 5000);
   if (navigator.onLine) enviar(true);
 }
 
@@ -308,12 +362,15 @@ $('b-enviar').onclick = () => enviar(false);
 $('f-ruta').onchange = $('f-estado').onchange = pintarLista;
 $('f-buscar').oninput = pintarLista;
 $('lista').onclick = (e) => { const li = e.target.closest('li[data-id]'); if (li) abrir(Number(li.dataset.id)); };
-$('b-volver').onclick = () => { pintarLista(); mostrar('v-lista'); };
-$('d-actual').oninput = revisar; $('d-novedad').onchange = revisar;
+$('b-volver').onclick = async () => { await guardarBorrador(true); pintarLista(); mostrar('v-lista'); };
+$('d-actual').oninput = () => { revisar(); guardarBorrador(); };
+$('d-novedad').onchange = () => { revisar(); guardarBorrador(); };
+$('d-obs').oninput = () => guardarBorrador();
+document.addEventListener('visibilitychange', () => { if (document.hidden && !$('v-detalle').hidden) guardarBorrador(true); });
 $('b-foto').onclick = () => $('d-foto').click();
 $('d-foto').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
-  try { estado.foto = await comprimir(f); $('d-prev').src = estado.foto; $('d-prev').hidden = false; } catch { aviso('No se pudo leer la foto'); }
+  try { estado.foto = await comprimir(f); $('d-prev').src = estado.foto; $('d-prev').hidden = false; guardarBorrador(true); } catch { aviso('No se pudo leer la foto'); }
 };
 $('b-guardar').onclick = guardar;
 $('b-salir').onclick = async (e) => {

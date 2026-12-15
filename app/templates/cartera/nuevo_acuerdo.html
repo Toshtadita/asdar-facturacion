@@ -11,7 +11,7 @@
     <div class="campo"><label>Fecha</label><input type="date" name="fecha" value="{{ hoy.isoformat() }}"></div>
     <div class="campo"><label>Número de cuotas</label><input type="number" name="numero_cuotas" id="cuotas" min="1" max="36" value="6" required></div>
   </div>
-  <p>Valor de cada cuota (además de la factura de cada mes): <b id="cuota"></b></p>
+  <p>Cuotas (además de la factura de cada mes): <b id="cuota"></b></p>
   <div class="campo"><label>Observación</label><input name="observacion" placeholder="Ej. paga los 5 de cada mes"></div>
   <button class="btn grande">Registrar acuerdo</button>
 </form>
@@ -19,6 +19,11 @@
 {% block scripts %}<script nonce="{{ csp_nonce() }}">
   const deuda = {{ deuda|int }}, ec = document.getElementById('cuotas'), sal = document.getElementById('cuota');
   const fmt = n => '$ ' + Math.round(n).toLocaleString('es-CO');
-  const act = () => sal.textContent = fmt(deuda / Math.max(1, ec.value || 1));
+  // Igual que el servidor: cuotas iguales en pesos enteros y la última con el ajuste (suman exacto la deuda)
+  const act = () => {
+    const n = Math.min(36, Math.max(1, parseInt(ec.value, 10) || 1)), c = Math.floor(deuda / n), u = deuda - c * (n - 1);
+    sal.textContent = (n === 1 || u === c) ? `${n} cuota${n > 1 ? 's' : ''} de ${fmt(c)}`
+      : `${n - 1} cuota${n > 2 ? 's' : ''} de ${fmt(c)} y la última de ${fmt(u)}`;
+  };
   ec.addEventListener('input', act); act();
 </script>{% endblock %}

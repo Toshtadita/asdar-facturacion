@@ -6,7 +6,7 @@ Con ese token descarga la ruta y luego envía las lecturas tomadas, aunque hayan
 import base64
 import binascii
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, current_app, g, jsonify, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
@@ -14,7 +14,7 @@ from .. import db
 from ..servicios import ErrorNegocio
 from ..seguridad import iguales
 from ..servicios.general import auditar
-from ..servicios.lecturas import periodo_abierto, promedio_predio, registrar_lectura
+from ..servicios.lecturas import borrar_foto, periodo_abierto, promedio_predio, registrar_lectura
 
 bp = Blueprint("api", __name__, url_prefix="/api")
 DURACION_TOKEN = 30 * 24 * 3600  # 30 días
@@ -101,6 +101,19 @@ def ruta():
                    descargado=datetime.now().isoformat(timespec="seconds"))
 
 
+BOGOTA = timezone(timedelta(hours=-5))  # Colombia no tiene horario de verano
+
+
+def hora_bogota(texto):
+    """El celular manda la hora en UTC (…Z). Se guarda en hora de Colombia, que es la que se ve en la oficina."""
+    if not texto:
+        return None
+    t = datetime.fromisoformat(str(texto).strip().replace("Z", "+00:00"))
+    if t.tzinfo is not None:
+        t = t.astimezone(BOGOTA).replace(tzinfo=None)
+    return t.replace(microsecond=0)
+
+
 def _guardar_foto(dato):
     if not dato:
         return None
@@ -124,6 +137,7 @@ def recibir_lecturas():
     resultados = []
     for item in datos.get("lecturas", [])[:500]:
         lid = item.get("id")
+        foto = None
         try:
             if g.usuario_api["rol"] == "lector" and not db.uno(
                     """SELECT 1 FROM lectura l JOIN predio p ON p.id = l.predio_id
@@ -132,8 +146,7 @@ def recibir_lecturas():
                 raise ErrorNegocio("Esta lectura no pertenece a sus rutas.")
             actual = item.get("lectura_actual")
             actual = int(actual) if actual not in (None, "") else None
-            tomada = item.get("tomada_en")
-            tomada = datetime.fromisoformat(tomada[:19]) if tomada else None
+            tomada = hora_bogota(item.get("tomada_en"))
             foto = _guardar_foto(item.get("foto"))
             consumo, alerta = registrar_lectura(
                 lid, actual, item.get("novedad") or "ninguna", (item.get("observacion") or "")[:300] or None,
@@ -142,9 +155,13 @@ def recibir_lecturas():
                 motivo_correccion=(item.get("motivo_correccion") or "")[:200] or None,
                 permitir_otros=g.usuario_api["rol"] in ("admin", "facturacion"))
             db.con().commit()
+            if foto and not db.valor("SELECT COUNT(*) FROM lectura WHERE foto = %s", (foto,)):
+                borrar_foto(foto)  # no se usó (reenvío idéntico): no se deja el archivo suelto
             resultados.append({"id": lid, "ok": True, "consumo": consumo, "alerta": alerta})
         except (ErrorNegocio, ValueError, TypeError) as e:
             db.con().rollback()
+            if foto:
+                borrar_foto(foto)
             resultados.append({"id": lid, "ok": False, "error": str(e)})
     if resultados:
         auditar("sincronizar_app", f"{sum(r['ok'] for r in resultados)}/{len(resultados)} lecturas")

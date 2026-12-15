@@ -30,6 +30,10 @@ def conectar(config=None):
     with con.cursor() as cur:
         cur.execute("SET SESSION sql_mode = %s", (MODO_SQL,))
         cur.execute("SET time_zone = '-05:00'")
+        # Cada consulta ve lo último que ya se guardó (no una "foto" vieja del inicio de la transacción):
+        # así, cuando dos cajeros cobran el mismo predio, el segundo ve la deuda ya descontada.
+        cur.execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+    con.commit()
     return con
 
 

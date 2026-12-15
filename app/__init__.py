@@ -6,7 +6,8 @@ from decimal import Decimal
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
 
 from . import db, seguridad
-from .config import Config
+from .core.cartera import texto_acuerdo
+from .config import Config, carpeta_datos_para
 from .servicios import ErrorNegocio
 
 VERSION = "1.3.0"
@@ -60,12 +61,15 @@ def create_app(config_extra=None):
         app.config.update(config_extra)
     if not app.config.get("SECRET_KEY"):
         raise RuntimeError("Falta SECRET_KEY en el archivo .env (ver configuracion_ejemplo.txt).")
+    if not (config_extra or {}).get("CARPETA_DATOS"):
+        app.config["CARPETA_DATOS"] = carpeta_datos_para(app.config["DB_NOMBRE"])
     app.config["CARPETA_DATOS"].mkdir(parents=True, exist_ok=True)
     (app.config["CARPETA_DATOS"] / "fotos").mkdir(exist_ok=True)
+    marcar_carpeta_datos(app.config["CARPETA_DATOS"], app.config["DB_NOMBRE"])
 
     app.teardown_appcontext(db.cerrar)
     app.jinja_env.filters.update(pesos=pesos, numero=numero, fecha_larga=fecha_larga,
-                                 fecha=fecha_corta, periodo=nombre_periodo)
+                                 fecha=fecha_corta, periodo=nombre_periodo, acuerdo=texto_acuerdo)
     app.jinja_env.globals["csrf_token"] = token_csrf  # visible también dentro de las macros
     app.jinja_env.globals["csp_nonce"] = seguridad.nonce
     app.after_request(seguridad.cabeceras)
@@ -82,7 +86,7 @@ def create_app(config_extra=None):
     def proteger():
         g.usuario = None
         seguridad.restringir_acceso_publico()
-        if request.endpoint in (None, "static") or request.blueprint in ("api", "portal", "pwa"):
+        if request.endpoint in (None, "static") or request.blueprint in ("api", "agente", "portal", "pwa"):
             return None
         # Primer arranque: si no hay usuarios, crear el administrador
         if request.endpoint != "auth.configuracion_inicial":
@@ -128,10 +132,10 @@ def create_app(config_extra=None):
             pass
         return render_template("error.html", error=e), 500
 
-    from .rutas import (api, auth, caja, cartera, configuracion, facturacion, inicio, lecturas, medidores, portal,
+    from .rutas import (agente, api, auth, caja, cartera, configuracion, facturacion, inicio, lecturas, medidores, portal,
                         pwa, reportes, suscriptores, tarifas)
     for bp in (auth.bp, inicio.bp, suscriptores.bp, medidores.bp, tarifas.bp, lecturas.bp, facturacion.bp, caja.bp,
-               cartera.bp, reportes.bp, configuracion.bp, api.bp, portal.bp, pwa.bp):
+               cartera.bp, reportes.bp, configuracion.bp, api.bp, agente.bp, portal.bp, pwa.bp):
         app.register_blueprint(bp)
     return app
 
@@ -140,3 +144,17 @@ def token_csrf():
     if "csrf" not in session:
         session["csrf"] = secrets.token_urlsafe(32)
     return session["csrf"]
+
+
+def marcar_carpeta_datos(carpeta, db_nombre):
+    """Anota en la carpeta de archivos a qué base pertenece. Si otra base intenta usarla (por ejemplo la demo
+    con la carpeta de la oficina), el programa no arranca: así las fotos, el logo y el QR nunca se mezclan."""
+    marca = carpeta / "BASE_DE_DATOS.txt"
+    if marca.exists():
+        duena = marca.read_text(encoding="utf-8").strip()
+        if duena and duena != db_nombre:
+            raise RuntimeError(f"La carpeta {carpeta} es de la base «{duena}» y se intentó abrir con «{db_nombre}». "
+                               "Revise CARPETA_DATOS en el archivo .env: cada base debe tener su propia carpeta.")
+    else:
+        marca.write_text(db_nombre + "\n", encoding="utf-8")
+

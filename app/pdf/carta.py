@@ -1,6 +1,7 @@
 """Carta de cobro / invitación a acuerdo de pago (una por página)."""
 from pathlib import Path
 import io
+from datetime import date
 from xml.sax.saxutils import escape
 
 from reportlab.lib.colors import HexColor
@@ -63,8 +64,10 @@ def _carta(c, a, P):
     c.drawString(M, y, "Asunto: Invitación a ponerse al día o acordar un plan de pagos")
     y -= 24
 
-    texto = escape(P.get("carta_cuerpo") or "").replace("{facturas}", str(len(a["facturas"]) or a["facturas_vencidas"])) \
-        .replace("{deuda}", pesos(a["deuda"]))
+    # Texto, detalle y total salen del mismo corte: los saldos al momento de imprimir
+    total = sum(f["saldo"] for f in a["facturas"])
+    texto = escape(P.get("carta_cuerpo") or "").replace("{facturas}", str(len(a["facturas"]))) \
+        .replace("{deuda}", pesos(total))
     estilo = ParagraphStyle("cuerpo", fontName=F, fontSize=10.5, leading=15, textColor=NEGRO,
                             alignment=4)
     par = Paragraph(texto, estilo)
@@ -96,9 +99,15 @@ def _carta(c, a, P):
     y -= 14
     c.setFont(FB, 10)
     c.drawString(cols[0], y, "TOTAL PENDIENTE")
-    c.drawRightString(cols[3], y, pesos(sum(f["saldo"] for f in a["facturas"]) or a["deuda"]))
+    c.drawRightString(cols[3], y, pesos(total))
+    y -= 14
+    c.setFont(F, 8)
+    c.setFillColor(GRIS)
+    c.drawString(cols[0], y, f"Saldos al {date.today().strftime('%d/%m/%Y')}, fecha de impresión. "
+                             f"Carta generada el {a['fecha'].strftime('%d/%m/%Y')} con una deuda de {pesos(a['deuda'])}.")
+    c.setFillColor(NEGRO)
 
-    y -= 46
+    y -= 34
     c.setFont(F, 10)
     c.drawString(M, y, "Atentamente,")
     y -= 50

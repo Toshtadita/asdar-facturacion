@@ -1,6 +1,8 @@
 """Caja: registrar pagos (abonos), aplicarlos a la factura más vieja y anularlos."""
 from decimal import Decimal
 
+import pymysql
+
 from .. import db
 from ..core.cartera import aplicar_fifo
 from . import ErrorNegocio
@@ -36,7 +38,7 @@ def saldo_a_favor(predio_id):
 
 
 def aplicar_saldo_a_favor(predio_id):
-    """Usa los sobrantes de pagos anteriores para cubrir facturas pendientes."""
+    """Usa los sobrantes de pagos anteriores para cubrir facturas pendientes. Devuelve cuánto aplicó."""
     pagos = db.todos(
         """SELECT p.id, p.valor - COALESCE(SUM(pa.valor), 0) AS disponible
            FROM pago p LEFT JOIN pago_aplicacion pa ON pa.pago_id = p.id
@@ -44,6 +46,7 @@ def aplicar_saldo_a_favor(predio_id):
            GROUP BY p.id, p.valor, p.fecha
            HAVING disponible > 0
            ORDER BY p.fecha, p.id""", (predio_id,))
+    total = Decimal(0)
     for pago in pagos:
         pendientes = [(f["id"], f["saldo"]) for f in facturas_pendientes(predio_id)]
         if not pendientes:
@@ -51,6 +54,26 @@ def aplicar_saldo_a_favor(predio_id):
         aplicaciones, _ = aplicar_fifo(Decimal(pago["disponible"]), pendientes)
         db.ejecutar_varios("INSERT INTO pago_aplicacion (pago_id, factura_id, valor) VALUES (%s, %s, %s)",
                            [(pago["id"], fid, v) for fid, v in aplicaciones])
+        total += sum(v for _, v in aplicaciones)
+    return total
+
+
+def _fecha_pago(fecha):
+    """Un pago no puede tener fecha futura: bajaría la deuda y sumaría al recaudo antes de recibir el dinero."""
+    from datetime import date
+    if not fecha:
+        return date.today()
+    if isinstance(fecha, str):
+        try:
+            fecha = date.fromisoformat(fecha.strip())
+        except ValueError:
+            raise ErrorNegocio(f"La fecha del pago no es válida: {fecha}.")
+    if hasattr(fecha, "date") and callable(fecha.date):
+        fecha = fecha.date()
+    if fecha > date.today():
+        raise ErrorNegocio(f"La fecha del pago ({fecha:%d/%m/%Y}) es posterior a hoy. Registre el pago el día "
+                           "en que se recibe el dinero (para un cheque o consignación futura, espere a que se haga efectiva).")
+    return fecha
 
 
 def registrar_pago(predio_id, fecha, valor, medio, referencia=None, observacion=None):
@@ -59,6 +82,7 @@ def registrar_pago(predio_id, fecha, valor, medio, referencia=None, observacion=
         raise ErrorNegocio("El valor del pago debe ser mayor que cero.")
     if medio not in MEDIOS:
         raise ErrorNegocio("Medio de pago no válido.")
+    fecha = _fecha_pago(fecha)
     referencia = (referencia or "").strip() or None
     if medio in ("banco", "transferencia") and not referencia:
         raise ErrorNegocio("Para consignaciones y transferencias escriba el número del comprobante.")
@@ -70,7 +94,24 @@ def registrar_pago(predio_id, fecha, valor, medio, referencia=None, observacion=
             raise ErrorNegocio(f"Ese comprobante ya se registró en el recibo {repetido['numero_recibo']}.")
     if not db.uno("SELECT id FROM predio WHERE id = %s", (predio_id,)):
         raise ErrorNegocio("El predio no existe.")
+    try:
+        return _registrar(predio_id, fecha, valor, medio, referencia, observacion)
+    except pymysql.err.IntegrityError as e:
+        if "uq_pago_referencia_activa" in str(e) or "referencia_activa" in str(e):
+            raise ErrorNegocio("Ese comprobante ya se registró en otro recibo (lo registraron al mismo tiempo).")
+        raise
+
+
+def bloquear_predio(predio_id):
+    """Los cobros de un mismo predio se hacen uno por uno: si dos cajeros cobran a la vez, el segundo espera
+    a que termine el primero y ve la deuda ya actualizada (así nunca se cobra dos veces la misma factura)."""
+    db.uno("SELECT id FROM predio WHERE id = %s FOR UPDATE", (predio_id,))
+
+
+def _registrar(predio_id, fecha, valor, medio, referencia, observacion):
+    db.con().commit()  # empieza limpio: lo que se lea después del bloqueo es lo último guardado
     with db.transaccion():
+        bloquear_predio(predio_id)
         deuda_antes = deuda_predio(predio_id)
         numero = siguiente_consecutivo("siguiente_numero_recibo")
         pago_id = db.ejecutar(
@@ -82,7 +123,7 @@ def registrar_pago(predio_id, fecha, valor, medio, referencia=None, observacion=
                            [(pago_id, fid, v) for fid, v in aplicaciones])
         db.ejecutar("UPDATE pago SET deuda_antes = %s, deuda_despues = %s WHERE id = %s",
                     (deuda_antes, max(deuda_antes - sum(v for _, v in aplicaciones), Decimal(0)), pago_id))
-        actualizar_acuerdos(predio_id)
+        actualizar_acuerdos(predio_id, pago_id)
         auditar("registrar_pago", f"Recibo {numero} predio {predio_id} ${valor}")
     return pago_id, numero, sobrante
 
@@ -94,19 +135,24 @@ def anular_pago(pago_id, motivo):
     if not motivo or len(motivo.strip()) < 5:
         raise ErrorNegocio("Escriba el motivo de la anulación.")
     with db.transaccion():
-        db.ejecutar("UPDATE pago SET estado = 'anulado', motivo_anulacion = %s WHERE id = %s",
+        bloquear_predio(p["predio_id"])
+        db.ejecutar("UPDATE pago SET estado = 'anulado', motivo_anulacion = %s, anulado_en = NOW() WHERE id = %s",
                     (motivo.strip(), pago_id))
         # Las aplicaciones de un pago anulado dejan de contar (la vista filtra por estado),
         # y si otros pagos tenían sobrante, cubren lo que quedó al descubierto.
         aplicar_saldo_a_favor(p["predio_id"])
+        # Si este pago había dejado cumplido un acuerdo y ahora vuelve a haber deuda, el acuerdo sigue vigente
+        if deuda_predio(p["predio_id"]) > 0:
+            db.ejecutar("""UPDATE acuerdo_pago SET estado = 'vigente', cumplido_por_pago = NULL
+                           WHERE cumplido_por_pago = %s AND estado = 'cumplido'""", (pago_id,))
         auditar("anular_pago", f"Recibo {p['numero_recibo']}: {motivo}")
 
 
-def actualizar_acuerdos(predio_id):
-    """Si el predio ya quedó a paz y salvo, sus acuerdos vigentes pasan a 'cumplido'."""
+def actualizar_acuerdos(predio_id, pago_id=None):
+    """Si el predio ya quedó a paz y salvo, sus acuerdos vigentes pasan a 'cumplido' (y se anota con qué pago)."""
     if deuda_predio(predio_id) <= 0:
-        db.ejecutar("UPDATE acuerdo_pago SET estado = 'cumplido' WHERE predio_id = %s AND estado = 'vigente'",
-                    (predio_id,))
+        db.ejecutar("""UPDATE acuerdo_pago SET estado = 'cumplido', cumplido_por_pago = %s
+                       WHERE predio_id = %s AND estado = 'vigente'""", (pago_id, predio_id))
 
 
 TIPOS_PAGO = {"abono": "Abono", "total": "Pago total", "anticipado": "Pago anticipado"}

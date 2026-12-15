@@ -2,7 +2,7 @@
 from flask import Blueprint, Response, abort, redirect, render_template, request, send_file, session, url_for
 
 from .. import db
-from ..servicios.pagos import SQL_TIPO_PAGO
+from ..servicios.pagos import SQL_TIPO_PAGO, deuda_predio
 from ..seguridad import PORTAL_POR_CODIGO, PORTAL_POR_IP, iguales, intento_bloqueado, ip_cliente, limitador
 from ..pdf import datos_pago
 from ..pdf.factura import pdf_facturas
@@ -27,7 +27,9 @@ def inicio():
         else:
             p = db.uno("""SELECT p.id, p.codigo, p.direccion, s.nombre FROM predio p
                           JOIN suscriptor s ON s.id = p.suscriptor_id
-                          WHERE p.codigo = %s AND s.numero_documento = %s""", (codigo, documento))
+                          WHERE p.codigo = %s AND s.numero_documento = %s
+                            AND s.numero_documento NOT LIKE 'PEND-%%'""", (codigo, documento))
+            # Los documentos "PEND-0001" son provisionales (carga de ZoftKrates) y fáciles de adivinar
             if not p:
                 limitador.fallo(f"pip:{ip}")
                 limitador.fallo(f"pcod:{codigo}")
@@ -43,7 +45,8 @@ def inicio():
                       f.fecha_vencimiento, COALESCE(v.saldo, 0) AS saldo
                FROM factura f JOIN periodo pe ON pe.id = f.periodo_id LEFT JOIN v_factura_saldo v ON v.id = f.id
                WHERE f.predio_id = %s AND f.estado = 'emitida' ORDER BY pe.periodo DESC LIMIT 12""", (predio_id,))
-        deuda = sum(f["saldo"] for f in facturas if f["saldo"] > 0)
+        # La deuda es la misma que ve caja (todas las facturas, no solo las 12 que se muestran)
+        deuda = deuda_predio(p["id"])
         pagos = db.todos(
             f"""SELECT pg.fecha, pg.numero_recibo, pg.valor, pg.deuda_despues, {SQL_TIPO_PAGO} AS tipo
                 FROM pago pg WHERE pg.predio_id = %s AND pg.estado = 'aplicado'

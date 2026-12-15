@@ -79,10 +79,13 @@ def cuotas_para_factura(predio_id, fecha_emision):
              AND fc.numero = (SELECT MIN(x.numero) FROM financiacion_cuota x
                               WHERE x.financiacion_id = fi.id AND x.factura_id IS NULL)
            ORDER BY fi.id""", (predio_id, fecha_emision))
-    renglones = [Renglon("cuota_medidor" if "medidor" in f["descripcion"].lower() else "otro",
-                         f"{f['descripcion']} {f['numero']} de {f['numero_cuotas']}",
-                         Decimal(1), Decimal(f["valor"]), Decimal(f["valor"])) for f in filas]
-    return filas, renglones
+    return filas, renglones_de_cuotas(filas)
+
+
+def renglones_de_cuotas(filas):
+    return [Renglon("cuota_medidor" if "medidor" in f["descripcion"].lower() else "otro",
+                    f"{f['descripcion']} {f['numero']} de {f['numero_cuotas']}",
+                    Decimal(1), Decimal(f["valor"]), Decimal(f["valor"])) for f in filas]
 
 
 def marcar_cuotas(filas, factura_id):

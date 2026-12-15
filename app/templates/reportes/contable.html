@@ -5,7 +5,8 @@
 <div class="barra">
   <div><h1>Informe para la contadora · {{ inf.titulo }}</h1>
     <p class="sub">Del {{ inf.desde|fecha }} al {{ inf.hasta|fecha }}. Facturación, recaudo y cartera, con la cuenta que cuadra:
-      cartera al inicio + facturado − recaudo aplicado = cartera al cierre.</p></div>
+      cartera al inicio + facturado ± ajustes − recaudo aplicado = cartera al cierre. Las cifras de un mes cerrado no cambian:
+      si después se anula algo, aparece como ajuste en el mes en que se anuló.</p></div>
   <div class="acciones no-imprimir">
     <a class="btn" href="{{ request.full_path }}{{ '&' if '?' in request.full_path else '?' }}excel=1">Descargar en Excel</a>
     <button class="btn sec" type="button" data-imprimir>Imprimir o guardar PDF</button>
@@ -28,9 +29,29 @@
   </div>
 </div>
 
+{% if inf.tipo == 'mes' %}
+  {% if inf.cierre %}
+  <div class="msg ok no-imprimir" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+    <span><b>Mes cerrado</b> por {{ inf.cierre.cerrado_por_nombre }} el {{ inf.cierre.cerrado_en.strftime('%d/%m/%Y a las %H:%M') }}.
+      Estas cifras ya no cambian; lo que se anule o corrija después sale como ajuste en el mes siguiente.</span>
+    {% if g.usuario.rol == 'admin' %}<form method="post" action="{{ url_for('.cierre_contable') }}" data-confirmar="¿Reabrir el mes? Sus cifras volverán a cambiar si se anula o corrige algo.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="mes" value="{{ mes }}"><input type="hidden" name="reabrir" value="1">
+      <button class="btn sec peq">Reabrir el mes</button></form>{% endif %}
+  </div>
+  {% elif inf.puede_cerrar and g.usuario.rol == 'admin' %}
+  <div class="msg aviso no-imprimir" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+    <span><b>Este mes no está cerrado:</b> si después se anula o corrige algo, estas cifras cambian. Ciérrelo cuando entregue el informe a la contadora.</span>
+    <form method="post" action="{{ url_for('.cierre_contable') }}" data-confirmar="¿Cerrar {{ inf.titulo }}? Las cifras quedarán fijas.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="mes" value="{{ mes }}">
+      <button class="btn verde peq">Cerrar el mes</button></form>
+  </div>
+  {% endif %}
+{% endif %}
+
 <div class="cifras">
   <div class="kpi"><div class="t">Cartera al inicio</div><div class="v">{{ mov.cartera_inicio|pesos }}</div></div>
   <div class="kpi"><div class="t">+ Facturado</div><div class="v">{{ mov.facturado|pesos }}</div><div class="n">{{ inf.facturacion.facturas|numero }} facturas · {{ inf.facturacion.m3|numero }} m³</div></div>
+  {% if mov.ajustes %}<div class="kpi"><div class="t">± Ajustes de meses anteriores</div><div class="v">{{ mov.ajustes|pesos }}</div><div class="n">Anulaciones y correcciones hechas en este periodo</div></div>{% endif %}
   <div class="kpi bien"><div class="t">− Recaudo aplicado</div><div class="v">{{ mov.aplicado|pesos }}</div><div class="n">Recaudado en caja: {{ mov.recaudado|pesos }}</div></div>
   <div class="kpi {{ 'alerta' if mov.cartera_cierre > 0 }}"><div class="t">= Cartera al cierre</div><div class="v">{{ mov.cartera_cierre|pesos }}</div><div class="n">Saldos a favor: {{ mov.favor_cierre|pesos }}</div></div>
 </div>
@@ -64,16 +85,16 @@
 {% if inf.tipo == 'anio' %}
 <h2>Mes a mes</h2>
 <div class="tarjeta tabla-cont"><table>
-  <thead><tr><th>Mes</th><th class="num">Facturas</th><th class="num">m³</th><th class="num">Cartera inicio</th><th class="num">Facturado</th><th class="num">Recaudado</th><th class="num">Cartera cierre</th></tr></thead><tbody>
-  {% for m in inf.meses %}<tr><td>{{ m.mes }}</td><td class="num">{{ m.facturas }}</td><td class="num">{{ m.m3|numero }}</td><td class="num">{{ m.cartera_inicio|pesos }}</td><td class="num">{{ m.facturado|pesos }}</td><td class="num">{{ m.recaudado|pesos }}</td><td class="num">{{ m.cartera_cierre|pesos }}</td></tr>{% endfor %}
-  </tbody><tfoot><tr><td>Total</td><td class="num">{{ inf.meses|sum(attribute='facturas') }}</td><td class="num">{{ inf.meses|sum(attribute='m3')|numero }}</td><td></td><td class="num">{{ inf.meses|sum(attribute='facturado')|pesos }}</td><td class="num">{{ inf.meses|sum(attribute='recaudado')|pesos }}</td><td></td></tr></tfoot></table></div>
+  <thead><tr><th>Mes</th><th class="num">Facturas</th><th class="num">m³</th><th class="num">Cartera inicio</th><th class="num">Facturado</th><th class="num">Ajustes</th><th class="num">Recaudado</th><th class="num">Cartera cierre</th></tr></thead><tbody>
+  {% for m in inf.meses %}<tr><td>{{ m.mes }}</td><td class="num">{{ m.facturas }}</td><td class="num">{{ m.m3|numero }}</td><td class="num">{{ m.cartera_inicio|pesos }}</td><td class="num">{{ m.facturado|pesos }}</td><td class="num">{{ m.ajustes|pesos if m.ajustes else '—' }}</td><td class="num">{{ m.recaudado|pesos }}</td><td class="num">{{ m.cartera_cierre|pesos }}</td></tr>{% endfor %}
+  </tbody><tfoot><tr><td>Total</td><td class="num">{{ inf.meses|sum(attribute='facturas') }}</td><td class="num">{{ inf.meses|sum(attribute='m3')|numero }}</td><td></td><td class="num">{{ inf.meses|sum(attribute='facturado')|pesos }}</td><td class="num">{{ inf.meses|sum(attribute='ajustes')|pesos }}</td><td class="num">{{ inf.meses|sum(attribute='recaudado')|pesos }}</td><td></td></tr></tfoot></table></div>
 {% endif %}
 
 <div class="grid g2" style="margin-top:18px">
   <div class="tarjeta"><h3>Numeración usada</h3>
     <p style="margin:0">Facturas: <b>{{ inf.facturacion.desde_numero or '—' }}</b> a <b>{{ inf.facturacion.hasta_numero or '—' }}</b><br>
       Recibos de caja: <b>{{ inf.recibos.desde_numero or '—' }}</b> a <b>{{ inf.recibos.hasta_numero or '—' }}</b></p></div>
-  <div class="tarjeta"><h3>Anulaciones</h3>
+  <div class="tarjeta"><h3>Anulaciones hechas en el periodo</h3>
     <p style="margin:0">{{ inf.facturas_anuladas|length }} facturas anuladas ({{ inf.facturas_anuladas|sum(attribute='total_periodo')|pesos }})
       · {{ inf.pagos_anulados|length }} recibos anulados ({{ inf.pagos_anulados|sum(attribute='valor')|pesos }}).
       <span class="suave">No suman en los totales; el detalle con el motivo está en el Excel.</span></p></div>

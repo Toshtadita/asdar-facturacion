@@ -6,15 +6,15 @@
   <div><h1>Pre-facturación · {{ pe.periodo|periodo }}</h1>
     <p class="sub">Así quedarían las facturas si se liquidara hoy. Nada de esto se ha guardado: revise las alertas, corrija lo que haga falta en Lecturas y marque cada una como revisada.</p></div>
   <div class="acciones">
-    <a class="btn sec" href="{{ url_for('.prefacturacion_pdf', periodo_id=pe.id, alertas=1) }}" target="_blank">PDF de las que tienen alerta</a>
-    <a class="btn sec" href="{{ url_for('.prefacturacion_pdf', periodo_id=pe.id) }}" target="_blank">PDF de todas</a>
+    <a class="btn sec" href="{{ url_for('.prefacturacion_pdf', periodo_id=pe.id, alertas=1, emision=pe.emision.isoformat()) }}" target="_blank">PDF de las que tienen alerta</a>
+    <a class="btn sec" href="{{ url_for('.prefacturacion_pdf', periodo_id=pe.id, emision=pe.emision.isoformat()) }}" target="_blank">PDF de todas</a>
   </div>
 </div>
 
 {% if conf %}
   <div class="msg ok" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
     <span><b>Pre-facturación confirmada</b> por {{ conf.confirmado_por_nombre }} el {{ conf.confirmado_en.strftime('%d/%m/%Y a las %H:%M') }}:
-      {{ conf.facturas }} facturas por {{ conf.valor_total|pesos }}. Ya se puede generar la factura del mes.</span>
+      {{ conf.facturas }} facturas por {{ conf.valor_total|pesos }} del mes{% if conf.valor_a_cobrar is not none %} ({{ conf.valor_a_cobrar|pesos }} a pagar sumando deudas anteriores y descontando saldos a favor){% endif %}, con fecha de emisión <b>{{ conf.fecha_emision|fecha }}</b>. Ya se puede generar la factura del mes.</span>
     <span style="display:flex;gap:8px">
       <form method="post" action="{{ url_for('.confirmar_prefacturacion', periodo_id=pe.id) }}">{{ csrf() }}<input type="hidden" name="deshacer" value="1"><button class="btn sec peq">Quitar confirmación</button></form>
       <a class="btn verde peq" href="{{ url_for('.liquidar', periodo_id=pe.id) }}">Generar las facturas</a>
@@ -26,9 +26,19 @@
 {% else %}
   <div class="msg ok" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
     <span><b>Todo está revisado.</b> Confirme la pre-facturación para poder generar las facturas del mes.</span>
-    <form method="post" action="{{ url_for('.confirmar_prefacturacion', periodo_id=pe.id) }}" data-confirmar="Se confirmarán {{ res.n }} facturas por {{ res.valor|pesos }}. ¿Todo está bien?">{{ csrf() }}
+    <form method="post" action="{{ url_for('.confirmar_prefacturacion', periodo_id=pe.id) }}" data-confirmar="Se confirmarán {{ res.n }} facturas por {{ res.valor|pesos }} con fecha de emisión {{ pe.emision|fecha }}. ¿Todo está bien?">{{ csrf() }}
+      <input type="hidden" name="emision" value="{{ pe.emision.isoformat() }}">
       <button class="btn verde">Confirmar pre-facturación</button></form>
   </div>
+{% endif %}
+
+{% if not conf %}
+<form method="get" class="en-linea no-imprimir" style="margin-bottom:12px">
+  <input type="hidden" name="ver" value="{{ ver }}">
+  <div class="campo"><label>Fecha de emisión de las facturas</label><input type="date" name="emision" value="{{ pe.emision.isoformat() }}"></div>
+  <button class="btn sec">Recalcular con esa fecha</button>
+  <span class="suave" style="align-self:center">Las tarifas y cuotas se toman según esta fecha. La que confirme es la que se usa al generar las facturas.</span>
+</form>
 {% endif %}
 
 <div class="cifras">
@@ -41,7 +51,7 @@
 <div class="en-linea" style="justify-content:space-between;margin-bottom:8px">
   <div class="pestanas">
     {% for clave, nombre in [('sin_revisar','Sin revisar'),('alertas','Con alerta'),('revisadas','Revisadas'),('todas','Todas')] %}
-      <a href="?ver={{ clave }}{% if ruta %}&ruta={{ ruta }}{% endif %}" class="{{ 'activo' if ver == clave }}">{{ nombre }}</a>
+      <a href="?ver={{ clave }}{% if ruta %}&ruta={{ ruta }}{% endif %}{% if request.args.emision %}&emision={{ request.args.emision }}{% endif %}" class="{{ 'activo' if ver == clave }}">{{ nombre }}</a>
     {% endfor %}
   </div>
   <div class="pestanas">
@@ -67,7 +77,7 @@
       <td>
         {% for nivel, texto in f.alertas %}<div style="margin:2px 0"><span class="etq {{ {'rojo':'rojo','ambar':'ambar','info':'azul'}[nivel] }}" style="white-space:normal">{{ texto }}</span></div>{% else %}<span class="etq verde">Todo normal</span>{% endfor %}
         <div style="margin-top:4px;display:flex;gap:10px;font-size:.85rem">
-          <a href="{{ url_for('.prefacturacion_pdf', periodo_id=pe.id, predio=f.predio_id) }}" target="_blank">Ver pre-factura</a>
+          <a href="{{ url_for('.prefacturacion_pdf', periodo_id=pe.id, predio=f.predio_id, emision=pe.emision.isoformat()) }}" target="_blank">Ver pre-factura</a>
           <a href="{{ url_for('lecturas.periodo', periodo_id=pe.id, ver='todas', ruta=f.ruta_id) }}#l{{ f.lectura_id }}">Ir a la lectura</a>
         </div>
       </td>

@@ -9,6 +9,7 @@ from ..servicios import ErrorNegocio
 from ..servicios.general import auditar, usuario_id
 from ..servicios.medidores import anular_financiacion, crear_financiacion, financiaciones_predio
 from ..servicios.pagos import deuda_predio, saldo_a_favor
+from ..core.numeros import leer_pesos
 from . import entero, paginar, rol
 
 bp = Blueprint("suscriptores", __name__, url_prefix="/suscriptores")
@@ -131,6 +132,7 @@ def nuevo():
                          entero(f.get("lectura_inicial"), 0), f.get("fecha_instalacion") or date.today()))
                     _financiar_medidor(predio_id, medidor_id, f, f.get("fecha_instalacion") or date.today())
                 auditar("crear_predio", f"Predio {predio_id} de {nombre}")
+            _incorporar_a_periodos_abiertos()
             flash("Predio creado." + (" Se usó el suscriptor existente con ese documento." if existente else ""), "ok")
             return redirect(url_for(".ver_predio", predio_id=predio_id))
         except pymysql.err.IntegrityError as e:
@@ -138,12 +140,19 @@ def nuevo():
     return render_template("suscriptores/nuevo.html", f=f.to_dict(), codigo=_siguiente_codigo(), **catalogos())
 
 
+def _incorporar_a_periodos_abiertos():
+    """Un predio nuevo (o que recibe medidor) entra de una vez al periodo abierto para que no quede sin factura."""
+    from ..servicios.lecturas import sincronizar_predios_nuevos
+    for pe in db.todos("SELECT id FROM periodo WHERE estado = 'abierto'"):
+        sincronizar_predios_nuevos(pe["id"])
+
+
 def _financiar_medidor(predio_id, medidor_id, f, fecha):
     """Si se pidió, crea el cobro del medidor en cuotas (dentro de la misma transacción)."""
     cuotas = entero(f.get("financiar_cuotas"))
     if not cuotas:
         return None
-    valor = entero(f.get("financiar_valor"))
+    valor = leer_pesos(f.get("financiar_valor"))
     if not valor or valor <= 0:
         raise ErrorNegocio("Escriba el valor del medidor para cobrarlo en cuotas.")
     serie = f.get("numero_serie", "").strip()
@@ -194,24 +203,51 @@ def cambiar_medidor(predio_id):
     """Retira el medidor activo (si hay) e instala uno nuevo, en una sola transacción."""
     f = request.form
     fecha = f.get("fecha") or date.today().isoformat()
+    viejo = db.uno("SELECT * FROM medidor WHERE predio_id = %s AND fecha_retiro IS NULL", (predio_id,))
+    abierta = db.uno("""SELECT l.* FROM lectura l JOIN periodo pe ON pe.id = l.periodo_id
+                        WHERE l.predio_id = %s AND pe.estado = 'abierto'""", (predio_id,))
+    if abierta and abierta["estado"] == "aprobada":
+        raise ErrorNegocio("La lectura de este mes ya está aprobada. Cambie el medidor después de liquidar el periodo, "
+                           "o pida que la reabran.")
+    # Lectura con la que se retira el medidor viejo: la que se escriba, o la que ya había tomado el lector
+    retiro = entero(f.get("lectura_retiro"))
+    if retiro is None and abierta and abierta["medidor_id"] == (viejo or {}).get("id"):
+        retiro = abierta["lectura_actual"]
+    if abierta and viejo and retiro is not None and retiro < abierta["lectura_anterior"]:
+        raise ErrorNegocio(f"La lectura de retiro ({retiro}) es menor que la lectura anterior "
+                           f"({abierta['lectura_anterior']}) del medidor viejo.")
     try:
         with db.transaccion():
-            db.ejecutar("""UPDATE medidor SET fecha_retiro = %s, motivo_retiro = %s
-                           WHERE predio_id = %s AND fecha_retiro IS NULL""",
-                        (fecha, f.get("motivo") or "Cambio de medidor", predio_id))
+            if viejo:
+                db.ejecutar("""UPDATE medidor SET fecha_retiro = %s, motivo_retiro = %s, lectura_retiro = %s
+                               WHERE id = %s""", (fecha, f.get("motivo") or "Cambio de medidor", retiro, viejo["id"]))
             nuevo_id = db.ejecutar(
                 """INSERT INTO medidor (predio_id, numero_serie, marca, lectura_inicial, fecha_instalacion)
                    VALUES (%s, %s, %s, %s, %s)""",
                 (predio_id, f["numero_serie"].strip(), f.get("marca") or None, entero(f.get("lectura_inicial"), 0), fecha))
-            # Si hay un periodo abierto, la lectura pendiente pasa al medidor nuevo
-            db.ejecutar("""UPDATE lectura l JOIN periodo pe ON pe.id = l.periodo_id
-                           SET l.medidor_id = %s, l.lectura_anterior = %s, l.lectura_actual = NULL,
-                               l.consumo = NULL, l.estado = 'pendiente', l.alerta = NULL
-                           WHERE l.predio_id = %s AND pe.estado = 'abierto' AND l.estado <> 'aprobada'""",
-                        (nuevo_id, entero(f.get("lectura_inicial"), 0), predio_id))
+            if abierta and abierta["medidor_id"] == (viejo or {}).get("id"):
+                # La lectura del mes pasa al medidor nuevo, pero se conserva lo que marcó el viejo este mes
+                consumo_viejo = (retiro - abierta["lectura_anterior"]) if retiro is not None else 0
+                db.ejecutar("""UPDATE lectura SET medidor_retirado_id = %s, lectura_retiro = %s, consumo_retirado = %s,
+                                   medidor_id = %s, lectura_anterior = %s, lectura_actual = NULL, consumo = NULL,
+                                   estado = 'pendiente', alerta = NULL
+                               WHERE id = %s""",
+                            (viejo["id"], retiro, consumo_viejo, nuevo_id, entero(f.get("lectura_inicial"), 0),
+                             abierta["id"]))
+                db.ejecutar("DELETE FROM revision_prefactura WHERE periodo_id = %s AND predio_id = %s",
+                            (abierta["periodo_id"], predio_id))
+                db.ejecutar("DELETE FROM prefactura_confirmacion WHERE periodo_id = %s", (abierta["periodo_id"],))
             financiado = _financiar_medidor(predio_id, nuevo_id, f, fecha)
-            auditar("cambiar_medidor", f"Predio {predio_id}: nuevo {f['numero_serie']}")
-        flash("Medidor instalado. El anterior quedó en el historial."
+            auditar("cambiar_medidor", f"Predio {predio_id}: nuevo {f['numero_serie']}"
+                                       + (f", el viejo se retiró en {retiro}" if retiro is not None else ""))
+        if not viejo:
+            _incorporar_a_periodos_abiertos()
+        extra = ""
+        if abierta and viejo:
+            extra = (f" Este mes se cobrarán {retiro - abierta['lectura_anterior']} m³ del medidor viejo más lo que marque "
+                     "el nuevo." if retiro is not None else
+                     " No se escribió la lectura de retiro: este mes solo se cobrará lo que marque el medidor nuevo.")
+        flash("Medidor instalado. El anterior quedó en el historial." + extra
               + (f" Se cobrará en {f['financiar_cuotas']} cuotas." if financiado else ""), "ok")
     except pymysql.err.IntegrityError as e:
         flash(_mensaje_integridad(e), "error")
@@ -226,7 +262,7 @@ def financiar(predio_id):
     medidor = db.uno("SELECT id, numero_serie FROM medidor WHERE predio_id = %s AND fecha_retiro IS NULL", (predio_id,))
     with db.transaccion():
         if f.get("concepto") == "otro":
-            crear_financiacion(predio_id, entero(f.get("financiar_valor"), 0), entero(f.get("financiar_cuotas"), 0),
+            crear_financiacion(predio_id, leer_pesos(f.get("financiar_valor")) or 0, entero(f.get("financiar_cuotas"), 0),
                                f.get("fecha_inicio") or date.today(), concepto="otro",
                                descripcion=(f.get("descripcion") or "Cuota").strip())
         else:
@@ -250,13 +286,16 @@ def anular_cobro(financiacion_id):
 @bp.route("/predio/<int:predio_id>/cargo", methods=["POST"])
 @rol("admin", "facturacion")
 def agregar_cargo(predio_id):
-    valor = request.form.get("valor", "").replace(".", "").replace(",", "").strip()
-    if not valor.isdigit() or int(valor) <= 0 or not request.form.get("descripcion", "").strip():
-        raise ErrorNegocio("Escriba la descripción y un valor válido.")
+    texto = request.form.get("valor", "")
+    valor = leer_pesos(texto)
+    if not request.form.get("descripcion", "").strip():
+        raise ErrorNegocio("Escriba la descripción del cargo.")
+    if valor is None or valor <= 0:
+        raise ErrorNegocio(f"No se entiende el valor «{texto}». Escríbalo en pesos, por ejemplo 19800 o 19.800.")
     db.ejecutar("""INSERT INTO cargo_adicional (predio_id, concepto, descripcion, valor, creado_por)
                    VALUES (%s, 'otro', %s, %s, %s)""",
-                (predio_id, request.form["descripcion"].strip()[:100], int(valor), usuario_id()))
-    auditar("cargo_adicional", f"Predio {predio_id}: {request.form['descripcion']} ${valor}")
+                (predio_id, request.form["descripcion"].strip()[:100], valor, usuario_id()))
+    auditar("cargo_adicional", f"Predio {predio_id}: {request.form['descripcion']} ${valor:,}".replace(",", "."))
     db.con().commit()
     flash("Cargo agregado: saldrá en la próxima factura.", "ok")
     return redirect(url_for(".ver_predio", predio_id=predio_id))

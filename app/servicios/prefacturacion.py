@@ -5,6 +5,7 @@ cargos y saldo a favor) dentro de una transacción que al final se deshace (roll
 se ve en la pre-factura es lo que va a salir en la factura.
 """
 import hashlib
+import json
 from datetime import datetime
 from decimal import Decimal
 
@@ -15,7 +16,7 @@ from ..core.cartera import fechas_factura
 from . import ErrorNegocio
 from .facturacion import _facturar_lectura, _lecturas_para_facturar, dias_consumo, factura_completa
 from .general import param_dec, param_int, usuario_id
-from .lecturas import promedio_predio
+from .lecturas import SQL_INICIO_SERVICIO, consumo_a_cobrar, promedio_predio
 
 ROJA, AMBAR, INFO = "rojo", "ambar", "info"
 
@@ -24,12 +25,13 @@ def _preparar_lecturas(periodo):
     """Fija temporalmente lo que se cobraría a las lecturas que aún no están aprobadas."""
     situacion = {}
     for l in db.todos("SELECT * FROM lectura WHERE periodo_id = %s AND estado <> 'aprobada'", (periodo["id"],)):
+        descontado = 0
         if l["lectura_actual"] is not None and l["consumo"] is not None and l["consumo"] >= 0:
-            facturado, metodo = int(l["consumo"]), "medido"
+            (facturado, descontado), metodo = consumo_a_cobrar({**l, "periodo": periodo["periodo"]}), "medido"
         else:
             facturado, metodo = promedio_predio(l["predio_id"], periodo["periodo"]), "promedio"
-        db.ejecutar("UPDATE lectura SET consumo_facturado = %s, metodo = %s WHERE id = %s",
-                    (facturado, metodo, l["id"]))
+        db.ejecutar("""UPDATE lectura SET consumo_facturado = %s, metodo = %s, consumo_promedio_descontado = %s
+                       WHERE id = %s""", (facturado, metodo, descontado, l["id"]))
         situacion[l["predio_id"]] = (l["estado"], metodo)
     return situacion
 
@@ -54,9 +56,19 @@ def _alertas(f, lectura, situacion, periodo):
         alertas.append((AMBAR, "Lectura registrada pero sin aprobar"))
     elif lectura["alerta"]:
         alertas.append((AMBAR, f"Se aprobó con alerta: {lectura['alerta']}"))
+    if lectura.get("consumo_promedio_descontado"):
+        alertas.append((INFO, f"Se descuentan {lectura['consumo_promedio_descontado']} m³ que ya se cobraron por "
+                              f"promedio cuando no hubo lectura (medido {lectura['consumo']} m³)"))
+    if lectura.get("consumo_retirado") or lectura.get("medidor_retirado_id"):
+        alertas.append((INFO, f"Cambio de medidor este mes: incluye {lectura['consumo_retirado']} m³ del medidor "
+                              f"retirado (se retiró en {lectura['lectura_retiro'] if lectura['lectura_retiro'] is not None else 'sin lectura'})"))
     if lectura.get("correcciones"):
         antes = f" (antes {lectura['valor_original']})" if lectura.get("valor_original") is not None else ""
         alertas.append((AMBAR, f"Lectura corregida{antes}: {lectura['motivo_correccion'] or 'sin motivo'}"))
+    inicio = db.valor("SELECT " + SQL_INICIO_SERVICIO + " FROM predio p WHERE p.id = %s", (f["predio_id"],))
+    if inicio and inicio > f["fecha_emision"]:
+        alertas.append((ROJA, f"El servicio empezó el {inicio:%d/%m/%Y}, después de la fecha de emisión "
+                              f"({f['fecha_emision']:%d/%m/%Y}). Este predio debe facturarse desde el mes siguiente."))
     if lectura["consumo"] is not None and lectura["consumo"] < 0:
         alertas.append((ROJA, "La lectura es menor que la anterior: corríjala antes de liquidar"))
 
@@ -83,7 +95,7 @@ def _alertas(f, lectura, situacion, periodo):
     return alertas
 
 
-def simular(periodo_id, pdf_de=None):
+def simular(periodo_id, pdf_de=None, emision=None):
     """Devuelve (periodo, prefacturas, problemas). Con pdf_de=[predio_id...] devuelve además el PDF
     borrador de esas pre-facturas (se arma antes de deshacer la simulación)."""
     pe = db.uno("SELECT * FROM periodo WHERE id = %s", (periodo_id,))
@@ -91,12 +103,14 @@ def simular(periodo_id, pdf_de=None):
         raise ErrorNegocio("El periodo no existe.")
     if pe["estado"] != "abierto":
         raise ErrorNegocio("Este periodo ya fue liquidado: sus facturas están en Facturas.")
+    from .lecturas import sincronizar_predios_nuevos
+    sincronizar_predios_nuevos(periodo_id)  # un predio creado después de abrir el periodo también se factura
     c = db.con()
     c.rollback()  # empezar limpio: la simulación no debe mezclarse con nada pendiente
     problemas, prefacturas, pdf = [], [], None
     try:
         emision, vence, recargo = fechas_factura(pe["periodo"], param_int("dia_vencimiento", 15),
-                                                 param_int("dias_recargo", 15))
+                                                 param_int("dias_recargo", 15), emision)
         dias = dias_consumo(pe)
         tasa = param_dec("tasa_mora_mensual", "0")
         situacion = _preparar_lecturas(pe)
@@ -136,6 +150,7 @@ def simular(periodo_id, pdf_de=None):
            WHERE r.periodo_id = %s""", (periodo_id,))}
     for f in prefacturas:
         f["revision"] = revisiones.get(f["predio_id"])
+    pe["emision"] = emision
     return pe, prefacturas, problemas, pdf
 
 
@@ -166,9 +181,9 @@ def quitar_revision(periodo_id, predio_id):
     db.ejecutar("DELETE FROM revision_prefactura WHERE periodo_id = %s AND predio_id = %s", (periodo_id, predio_id))
 
 
-def huella(prefacturas):
-    """Resumen de lo que se va a facturar (consumo y valor de cada predio). Si algo cambia, cambia la huella."""
-    texto = "|".join(f"{f['predio_id']}:{f['consumo_m3']}:{Decimal(f['total_periodo']):.2f}"
+def huella(prefacturas, emision=None):
+    """Resumen de lo que se va a facturar (fecha, consumo y valor de cada predio). Si algo cambia, cambia la huella."""
+    texto = f"{emision}#" + "|".join(f"{f['predio_id']}:{f['consumo_m3']}:{Decimal(f['total_periodo']):.2f}"
                      for f in sorted(prefacturas, key=lambda x: x["predio_id"]))
     return hashlib.sha256(texto.encode()).hexdigest()
 
@@ -191,17 +206,20 @@ def confirmacion(periodo_id):
                      JOIN usuario u ON u.id = c.confirmado_por WHERE c.periodo_id = %s""", (periodo_id,))
 
 
-def confirmar(periodo_id):
-    """Deja constancia de que la pre-facturación se revisó completa y está lista para liquidar."""
-    pe, prefacturas, problemas, _ = simular(periodo_id)
+def confirmar(periodo_id, emision=None):
+    """Deja constancia de que la pre-facturación se revisó completa (con su fecha de emisión) y está lista."""
+    pe, prefacturas, problemas, _ = simular(periodo_id, emision=emision)
     motivos = motivos_para_no_confirmar(prefacturas, problemas)
     if motivos:
         raise ErrorNegocio("Todavía no se puede confirmar: " + " ".join(motivos))
     res = resumen(prefacturas)
+    totales = _totales_a_cobrar(prefacturas)
     db.ejecutar(
-        """REPLACE INTO prefactura_confirmacion (periodo_id, confirmado_por, confirmado_en, facturas, valor_total, huella)
-           VALUES (%s, %s, %s, %s, %s, %s)""",
-        (periodo_id, usuario_id(), datetime.now(), res["n"], res["valor"], huella(prefacturas)))
+        """REPLACE INTO prefactura_confirmacion (periodo_id, confirmado_por, confirmado_en, fecha_emision, facturas,
+                                                valor_total, valor_a_cobrar, huella, totales)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+        (periodo_id, usuario_id(), datetime.now(), pe["emision"], res["n"], res["valor"],
+         sum(Decimal(v) for v in totales.values()), huella(prefacturas, pe["emision"]), json.dumps(totales)))
     from .general import auditar
     auditar("confirmar_prefacturacion", f"Periodo {pe['periodo']}: {res['n']} facturas por {res['valor']}")
     db.con().commit()
@@ -213,15 +231,34 @@ def anular_confirmacion(periodo_id):
     db.con().commit()
 
 
+def _totales_a_cobrar(prefacturas):
+    """Lo que dirá "Total a pagar" en cada factura: el mes, más la deuda anterior, menos el saldo a favor."""
+    return {str(f["predio_id"]): f"{Decimal(f['total_a_pagar']):.2f}" for f in prefacturas}
+
+
 def verificar_confirmada(periodo_id):
     """Para liquidar: la pre-facturación debe estar confirmada y no haber cambiado desde entonces.
-    Devuelve None si todo está bien, o el motivo por el que no se puede liquidar."""
+    Devuelve (motivo, cambios): motivo es None si se puede liquidar; cambios son las facturas cuyo total a
+    pagar ya no es el que se confirmó porque entraron pagos o abonos (eso es correcto, pero se avisa)."""
     conf = confirmacion(periodo_id)
     if not conf:
-        return "La pre-facturación de este periodo no se ha confirmado."
-    _, prefacturas, _, _ = simular(periodo_id)
-    if huella(prefacturas) != conf["huella"]:
+        return "La pre-facturación de este periodo no se ha confirmado.", []
+    if not conf["fecha_emision"]:
+        anular_confirmacion(periodo_id)
+        return "Confirme otra vez la pre-facturación: ahora la confirmación incluye la fecha de emisión.", []
+    pe, prefacturas, _, _ = simular(periodo_id, emision=conf["fecha_emision"])
+    if huella(prefacturas, pe["emision"]) != conf["huella"]:
         anular_confirmacion(periodo_id)
         return ("La pre-facturación cambió después de confirmarla (consumos, cargos o tarifas). "
-                "Revísela y confírmela otra vez.")
-    return None
+                "Revísela y confírmela otra vez."), []
+    cambios = []
+    antes = json.loads(conf["totales"]) if conf.get("totales") else None
+    if antes is not None:
+        for f in sorted(prefacturas, key=lambda x: x["codigo"]):
+            confirmado = Decimal(antes.get(str(f["predio_id"]), "0"))
+            ahora = Decimal(f["total_a_pagar"])
+            if confirmado != ahora:
+                cambios.append({"predio_id": f["predio_id"], "codigo": f["codigo"],
+                                "nombre": f["suscriptor_nombre"], "confirmado": confirmado, "ahora": ahora,
+                                "diferencia": ahora - confirmado})
+    return None, cambios

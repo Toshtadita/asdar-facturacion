@@ -34,6 +34,7 @@
       <div><b id="r-periodo">—</b><small id="r-descarga"></small></div>
       <div class="progreso"><div id="r-barra"></div></div>
       <div class="cifras"><span id="r-hechas">0</span> de <span id="r-total">0</span> · <span id="r-pend">0</span> sin enviar</div>
+      <div class="cifras pend" id="r-medias" hidden></div>
     </div>
     <div class="acciones">
       <button id="b-descargar" class="btn sec">⟳ Descargar ruta</button>
@@ -86,7 +87,7 @@
       </label>
       <label class="foto">
         <input id="d-foto" type="file" accept="image/*" capture="environment" hidden>
-        <span class="btn sec" id="b-foto">📷 Tomar foto del medidor</span>
+        <span class="btn sec" id="b-foto">📷 Foto del medidor (opcional)</span>
         <img id="d-prev" alt="" hidden>
       </label>
       <p id="d-gps" class="suave chico"></p>

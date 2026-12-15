@@ -7,6 +7,7 @@ from .. import db
 from ..pdf.recibo import pdf_recibo
 from ..servicios import ErrorNegocio
 from ..servicios.general import parametros
+from ..core.cartera import cuotas_acuerdo, leer_pesos
 from ..servicios.pagos import (MEDIOS, SQL_TIPO_PAGO, TIPOS_PAGO, anular_pago, deuda_predio, facturas_pendientes, pago_completo,
                                registrar_pago, saldo_a_favor)
 from . import entero, rol
@@ -36,8 +37,19 @@ def inicio():
                           WHERE pg.fecha = %s ORDER BY pg.id DESC""", (hoy,))
     total_dia = sum(p["valor"] for p in del_dia if p["estado"] == "aplicado")
     abonos_dia = sum(1 for p in del_dia if p["estado"] == "aplicado" and p["tipo"] == "abono")
+    repetidos = db.todos(
+        """SELECT pg.id, pg.numero_recibo, pg.fecha, pg.valor, pg.medio, pg.referencia, p.codigo,
+                  (SELECT x.numero_recibo FROM pago x WHERE x.medio = pg.medio AND x.referencia = pg.referencia
+                     AND x.id <> pg.id AND x.estado = 'aplicado' ORDER BY x.id LIMIT 1) AS otro_recibo
+           FROM pago pg JOIN predio p ON p.id = pg.predio_id
+           WHERE pg.referencia_duplicada = 1 AND pg.estado = 'aplicado' ORDER BY pg.numero_recibo""")
+    futuros = db.todos(
+        """SELECT pg.id, pg.numero_recibo, pg.fecha, pg.valor, p.codigo, pg.creado_en
+           FROM pago pg JOIN predio p ON p.id = pg.predio_id
+           WHERE pg.fecha > CURDATE() AND pg.estado = 'aplicado' ORDER BY pg.fecha""")
     return render_template("caja/inicio.html", q=q, resultados=resultados, del_dia=del_dia, total_dia=total_dia,
-                           abonos_dia=abonos_dia, tipos=TIPOS_PAGO, medios=MEDIOS)
+                           abonos_dia=abonos_dia, tipos=TIPOS_PAGO, medios=MEDIOS, repetidos=repetidos,
+                           futuros=futuros)
 
 
 @bp.route("/cobrar/<int:predio_id>", methods=["GET", "POST"])
@@ -49,10 +61,11 @@ def cobrar(predio_id):
         raise ErrorNegocio("El predio no existe.")
     if request.method == "POST":
         f = request.form
-        valor = f.get("valor", "").replace(".", "").replace(",", "").replace("$", "").strip()
-        if not valor.isdigit():
-            raise ErrorNegocio("Escriba el valor sin decimales, por ejemplo 19800.")
-        pago_id, numero, sobrante = registrar_pago(predio_id, f.get("fecha") or date.today(), int(valor),
+        valor = leer_pesos(f.get("valor"))
+        if valor is None:
+            raise ErrorNegocio(f"No se entiende el valor «{f.get('valor', '')}». Escríbalo en pesos enteros, "
+                               "por ejemplo 19800 o 19.800 (sin centavos).")
+        pago_id, numero, sobrante = registrar_pago(predio_id, f.get("fecha") or date.today(), valor,
                                                    f.get("medio"), f.get("referencia"), f.get("observacion"))
         msg = f"Pago registrado. Recibo No. {numero}."
         if sobrante > 0:
@@ -60,10 +73,16 @@ def cobrar(predio_id):
         flash(msg, "ok")
         return redirect(url_for(".recibo", pago_id=pago_id))
     pendientes = facturas_pendientes(predio_id)
+    deuda = deuda_predio(predio_id)
+    acuerdo = db.uno("SELECT * FROM acuerdo_pago WHERE predio_id = %s AND estado = 'vigente'", (predio_id,))
+    cuota_sugerida = None
+    if acuerdo:
+        # Si lo que falta cabe en la última cuota, se sugiere el saldo exacto (para que no quede $1 pendiente)
+        _, ultima = cuotas_acuerdo(acuerdo["deuda_acordada"], acuerdo["numero_cuotas"])
+        cuota_sugerida = deuda if 0 < deuda <= max(ultima, acuerdo["valor_cuota"]) else acuerdo["valor_cuota"]
     return render_template("caja/cobrar.html", p=p, pendientes=pendientes, medios=MEDIOS,
-                           deuda=deuda_predio(predio_id), a_favor=saldo_a_favor(predio_id),
-                           acuerdo=db.uno("SELECT * FROM acuerdo_pago WHERE predio_id = %s AND estado = 'vigente'",
-                                          (predio_id,)))
+                           deuda=deuda, a_favor=saldo_a_favor(predio_id), acuerdo=acuerdo,
+                           cuota_sugerida=cuota_sugerida)
 
 
 @bp.route("/recibo/<int:pago_id>")
