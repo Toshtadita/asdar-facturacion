@@ -38,6 +38,7 @@ TARIFAS = [
     (9, "2026-02-01", 90000, 4500, 4500, 4500),
 ]
 RUTA_PENDIENTE = "Sin asignar"
+PRECIO_SUNTUARIO = Decimal(1700)  # estrato 1, igual todo 2026
 OBS_PAGO = "Pago(s) registrado(s) en ZoftKrates; valor deducido de las facturas"
 
 
@@ -164,6 +165,8 @@ def renglones(f, saldo_inicial, ajuste):
     precios = [Decimal(f[k] or 0) for k in ("precio_basico", "precio_complementario", "precio_suntuario")]
     m3 = [min(consumo, LIMITE_BASICO), min(max(consumo - LIMITE_BASICO, 0), LIMITE_COMPLEMENTARIO - LIMITE_BASICO),
           max(consumo - LIMITE_COMPLEMENTARIO, 0)]
+    if m3[2] and not precios[2]:
+        precios[2] = PRECIO_SUNTUARIO  # el formato nuevo no lo imprime y quedaba sumado al cargo fijo
     consumos = [Decimal(c) * p for c, p in zip(m3, precios)]
     cargo = Decimal(f["total_mes"]) - sum(consumos)
     r = [("cargo_fijo", "Cargo fijo", 1, cargo, cargo)]

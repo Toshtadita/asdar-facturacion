@@ -24,7 +24,7 @@ def carpeta_datos_para(db_nombre=None):
 
 
 class Config:
-    DB_HOST = os.getenv("DB_HOST", "localhost")
+    DB_HOST = os.getenv("DB_HOST", "127.0.0.1")
     DB_PORT = int(os.getenv("DB_PORT", "3306"))
     DB_USUARIO = os.getenv("DB_USUARIO", "asdar_app")
     DB_CLAVE = os.getenv("DB_CLAVE", "")

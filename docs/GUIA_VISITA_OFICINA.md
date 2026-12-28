@@ -22,7 +22,7 @@ Para detalles de cada parte vea [INSTALACION_OFICINA.md](INSTALACION_OFICINA.md)
   - Tailscale: <https://tailscale.com/download/windows>
   - RustDesk, para manejar el PC de la oficina desde el suyo: <https://rustdesk.com/>
 - [ ] **Tailscale está instalado en su PC** y usted ya entró con su cuenta (Google o GitHub). La oficina va a usar esa misma cuenta.
-- [ ] **El logo de ASDAR está en PNG** y, si ya la tiene, también la imagen "Vigilado Superservicios".
+- [ ] Si ya la tiene, la imagen "Vigilado Superservicios" en PNG. El logo de ASDAR ya viene en el programa.
 
 ---
 
@@ -42,7 +42,8 @@ Para detalles de cada parte vea [INSTALACION_OFICINA.md](INSTALACION_OFICINA.md)
    - **Puerto:** 3306.
    - Deje marcado "Install as service".
 2. [ ] Desde el menú Inicio abra **"MySQL Client (MariaDB 10.11)"**, escriba la clave de root y pegue lo siguiente.
-   Cambie `CLAVE_APP` por una clave nueva y anótela: es la de `asdar_app`.
+   Cambie `CLAVE_APP` **en las dos partes** por una clave nueva y anótela: es la de `asdar_app`.
+   Use solo letras y números (sin `#`, comillas ni espacios), mínimo 12.
    ```sql
    CREATE DATABASE asdar_facturacion CHARACTER SET utf8mb4 COLLATE utf8mb4_spanish_ci;
    CREATE USER 'asdar_app'@'localhost' IDENTIFIED BY 'CLAVE_APP';
@@ -65,8 +66,7 @@ git clone https://github.com/Toshtadita/asdar-facturacion.git C:\ASDAR\Facturaci
 ```
 Si el repositorio es privado, se abre una ventana para entrar a GitHub: entre con su cuenta.
 
-> **Sin GitHub:** copie la carpeta del proyecto desde la memoria a `C:\ASDAR\Facturacion`, sin las carpetas
-> `.venv` y `datos`. Con una copia así, `actualizar.bat` no sirve: cada actualización habría que llevarla de nuevo en la memoria.
+> **Sin GitHub:** copie la carpeta `Facturacion` de la memoria a `C:\ASDAR\Facturacion`. Con una copia así, `actualizar.bat` no sirve: cada actualización habría que llevarla de nuevo en la memoria.
 
 ### 5. Instalar el programa
 
@@ -80,7 +80,7 @@ Si el repositorio es privado, se abre una ventana para entrar a GitHub: entre co
 2. [ ] En PowerShell escriba lo siguiente, cambiando el nombre por el del archivo que copió:
    ```powershell
    cd C:\ASDAR\Facturacion
-   .venv\Scripts\python.exe scripts\respaldo.py --restaurar C:\ASDAR\datos_20261215_161059.zip
+   .venv\Scripts\python.exe scripts\respaldo.py --restaurar C:\ASDAR\datos_20261228_121937.zip
    ```
 3. [ ] Al terminar tiene que decir exactamente esto:
    **`Quedaron 296 predios, 3073 facturas y una deuda total de $32.048.400`**
@@ -97,9 +97,14 @@ Si el repositorio es privado, se abre una ventana para entrar a GitHub: entre co
   - [ ] Cree los usuarios: las personas de facturación y de caja (rol *facturacion*) y los lectores
         Marisa, Alberto y Bernardo (rol *lector*).
   - [ ] Asigne las rutas: Mansión y Retén para Marisa y Alberto; Villada para Bernardo.
+        **Ojo:** todos los predios empiezan en la ruta **"Sin asignar"**, hasta cargar el Excel que devuelva la oficina.
+        Si van a tomar lecturas antes, marque también "Sin asignar" para los tres lectores; si no, el celular les sale vacío.
   - [ ] Revise los parámetros: el teléfono oficial y los textos de la factura.
-  - [ ] Suba el logo y, si la tiene, la imagen "Vigilado Superservicios".
+  - [ ] Si la tiene, suba la imagen "Vigilado Superservicios".
 - [ ] Abra un predio cualquiera y compare su deuda con la de la factura de noviembre de ZoftKrates.
+- [ ] Corrija la factura **42915** (predio 0001) en **Corregir consumo (refacturar)**: el consumo correcto es **8 m³** (de 175 a 183). Pasa de $314.100 a $19.800.
+- [ ] Pregunte por el predio **0279**: no tiene medidor, así que **no se factura en diciembre**. Parece ser la cuenta vieja
+      del predio 0005 (mismo medidor). Debe $72.200.
 
 ### 8. Que arranque solo y saque respaldos cada noche
 

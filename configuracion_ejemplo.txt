@@ -1,7 +1,7 @@
 # Copie este archivo como .env y llene los datos. El .env NUNCA se sube a GitHub.
 
 # Base de datos (en tu PC: MySQL 8 en el puerto 3306; en la oficina: MariaDB)
-DB_HOST=localhost
+DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_USUARIO=asdar_app
 DB_CLAVE=escriba_aqui_la_clave_de_asdar_app

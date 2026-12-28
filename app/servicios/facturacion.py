@@ -293,15 +293,15 @@ def abonos_de_factura(f):
 
 def factura_completa(factura_id):
     f = db.uno(
-        """SELECT f.*, pe.periodo, COALESCE(v.saldo, 0) AS saldo, COALESCE(v.pagado, 0) AS pagado,
-                  p.codigo, cu.estrato
+        """SELECT f.*, pe.periodo, p.codigo, cu.estrato
            FROM factura f JOIN periodo pe ON pe.id = f.periodo_id
            JOIN predio p ON p.id = f.predio_id
            JOIN clase_uso cu ON cu.id = p.clase_uso_id
-           LEFT JOIN v_factura_saldo v ON v.id = f.id
            WHERE f.id = %s""", (factura_id,))
     if not f:
         return None
+    # Aparte y no con LEFT JOIN: MariaDB calcularía el saldo de TODAS las facturas cada vez
+    f.update(db.uno("SELECT saldo, pagado FROM v_factura_saldo WHERE id = %s", (factura_id,)) or {"saldo": 0, "pagado": 0})
     f["detalle"] = db.todos("SELECT * FROM factura_detalle WHERE factura_id = %s ORDER BY orden", (factura_id,))
     f["lectura"] = db.uno("""SELECT consumo, consumo_promedio_descontado, consumo_retirado, lectura_retiro
                              FROM lectura WHERE id = %s""", (f["lectura_id"],)) if f["lectura_id"] else None

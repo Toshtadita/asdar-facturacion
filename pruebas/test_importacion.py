@@ -43,3 +43,10 @@ def test_renglones_suman_lo_cobrado():
     r = renglones(f, 1000, 0)
     assert [x[2] for x in r[1:4]] == [20, 20, 5]
     assert r[0][4] == 7000 and sum(x[4] for x in r) == int(f["total_mes"]) + 1000
+
+
+def test_sin_precio_suntuario_impreso_no_se_suma_al_cargo_fijo():
+    f = fila("2026-11", "1", "A", "M1", 0, 261400)
+    f.update(consumo="152", precio_suntuario="")
+    r = {x[0]: x[4] for x in renglones(f, 0, 0)}
+    assert r["cargo_fijo"] == 7000 and r["consumo_suntuario"] == 112 * 1700
