@@ -7,8 +7,14 @@
 
 {% if g.usuario.rol in ('admin', 'facturacion') %}
 <div class="tarjeta">
-  <h3>Abrir periodo</h3>
   {% for c in ciclos %}
+  {% set pe = abiertos.get(c.id) %}
+  {% if pe %}
+  <h3>{{ pe.periodo|periodo }} está en curso{% if ciclos|length > 1 %} · {{ c.nombre }}{% endif %}</h3>
+  <p>Van <b>{{ pe.hechas }} de {{ pe.lecturas }}</b> lecturas. El mes siguiente se abre cuando este quede liquidado.</p>
+  <a class="btn" style="margin-bottom:8px" href="{{ url_for('.periodo', periodo_id=pe.id) }}">Seguir con las lecturas</a>
+  {% else %}
+  <h3>Abrir periodo</h3>
   <form method="post" action="{{ url_for('.abrir') }}" class="en-linea" style="margin-bottom:8px" data-confirmar="Se crearán las lecturas de todos los predios activos del ciclo. ¿Continuar?">
     {{ csrf() }}<input type="hidden" name="ciclo_id" value="{{ c.id }}">
     <div class="campo"><label>Ciclo</label><input value="{{ c.nombre }}" disabled></div>
@@ -16,6 +22,7 @@
     <div class="campo"><label>Fecha de lectura</label><input type="date" name="fecha_lectura" value="{{ hoy.isoformat() }}" required></div>
     <button class="btn">Abrir periodo</button>
   </form>
+  {% endif %}
   {% endfor %}
 </div>
 {% endif %}
@@ -25,7 +32,7 @@
   <thead><tr><th>Periodo</th><th>Ciclo</th><th>Fecha de lectura</th><th class="num">Lecturas</th><th>Estado</th><th></th></tr></thead>
   <tbody>
   {% for pe in periodos %}
-    <tr><td><b>{{ pe.periodo|periodo }}</b></td><td>{{ pe.ciclo }}</td><td>{{ pe.fecha_lectura|fecha }}</td><td class="num">{{ pe.lecturas }}</td>
+    <tr><td><b>{{ pe.periodo|periodo }}</b></td><td>{{ pe.ciclo }}</td><td>{{ pe.fecha_lectura|fecha }}</td><td class="num">{% if pe.estado == 'abierto' %}{{ pe.hechas }} de {% endif %}{{ pe.lecturas }}</td>
       <td>{% if pe.estado == 'abierto' %}<span class="etq azul">Abierto</span>{% else %}<span class="etq verde">Liquidado</span>{% endif %}</td>
       <td><a class="btn sec peq" href="{{ url_for('.periodo', periodo_id=pe.id) }}">Ver lecturas</a>
         {% if pe.estado == 'liquidado' %}<a class="btn sec peq" href="{{ url_for('facturacion.lista', periodo=pe.id) }}">Facturas</a>{% endif %}</td></tr>

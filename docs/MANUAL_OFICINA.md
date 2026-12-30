@@ -2,7 +2,7 @@
 
 ## 1. Abrir el periodo (día de lectura)
 
-**Lecturas → Abrir periodo.** El sistema sugiere el mes siguiente. Al abrirlo se crea una lectura pendiente por cada predio activo, con la lectura anterior ya calculada.
+**Lecturas → Abrir periodo.** El sistema sugiere el mes siguiente. Al abrirlo se crea una lectura pendiente por cada predio activo, con la lectura anterior ya calculada. Mientras haya un mes en curso, ahí aparece cuántas lecturas van y el botón **Seguir con las lecturas**; el mes siguiente se puede abrir cuando ese quede liquidado.
 
 ## 2. Los lectores toman las lecturas
 

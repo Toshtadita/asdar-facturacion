@@ -19,14 +19,17 @@ bp = Blueprint("lecturas", __name__, url_prefix="/lecturas")
 def inicio():
     ciclos = db.todos("SELECT * FROM ciclo WHERE activo = 1 ORDER BY id")
     periodos = db.todos("""SELECT pe.*, c.nombre AS ciclo,
-                                  (SELECT COUNT(*) FROM lectura l WHERE l.periodo_id = pe.id) AS lecturas
+                                  (SELECT COUNT(*) FROM lectura l WHERE l.periodo_id = pe.id) AS lecturas,
+                                  (SELECT COUNT(*) FROM lectura l WHERE l.periodo_id = pe.id AND l.estado <> 'pendiente') AS hechas
                            FROM periodo pe JOIN ciclo c ON c.id = pe.ciclo_id
                            ORDER BY pe.periodo DESC LIMIT 24""")
     sugerencias = {}
     for c in ciclos:
         ult = ultimo_periodo(c["id"])
         sugerencias[c["id"]] = periodo_siguiente(ult["periodo"]) if ult else date.today().strftime("%Y-%m")
-    return render_template("lecturas/inicio.html", ciclos=ciclos, periodos=periodos, sugerencias=sugerencias)
+    abiertos = {p["ciclo_id"]: p for p in periodos if p["estado"] == "abierto"}
+    return render_template("lecturas/inicio.html", ciclos=ciclos, periodos=periodos, sugerencias=sugerencias,
+                           abiertos=abiertos)
 
 
 @bp.route("/abrir", methods=["POST"])
