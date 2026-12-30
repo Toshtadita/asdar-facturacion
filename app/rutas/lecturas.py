@@ -52,6 +52,7 @@ def periodo(periodo_id):
             flash(f"Se agregaron {nuevos} predios nuevos a este periodo.", "ok")
     filtro = request.args.get("ver", "todas")
     ruta = entero(request.args.get("ruta"))
+    q = request.args.get("q", "").strip()
     condiciones, params = ["l.periodo_id = %s"], [periodo_id]
     if filtro == "alertas":
         condiciones.append("l.estado = 'registrada' AND l.alerta IS NOT NULL")
@@ -61,6 +62,9 @@ def periodo(periodo_id):
     if ruta:
         condiciones.append("p.ruta_id = %s")
         params.append(ruta)
+    if q:
+        condiciones.append("(m.numero_serie LIKE %s OR s.nombre LIKE %s OR p.codigo = %s OR p.direccion LIKE %s)")
+        params += [f"%{q}%", f"%{q}%", q, f"%{q}%"]
     lecturas = db.todos(
         f"""SELECT l.*, p.codigo, p.direccion, p.orden_ruta, s.nombre, r.nombre AS ruta, m.numero_serie,
                    u.nombre AS lector
@@ -76,7 +80,7 @@ def periodo(periodo_id):
     for l in lecturas:
         l["promedio"] = promedio_predio(l["predio_id"], pe["periodo"])
         l["fuera_desde"] = fuera.get(l["id"])
-    return render_template("lecturas/periodo.html", pe=pe, lecturas=lecturas, filtro=filtro, ruta=ruta,
+    return render_template("lecturas/periodo.html", pe=pe, lecturas=lecturas, filtro=filtro, ruta=ruta, q=q,
                            resumen=resumen_periodo(periodo_id), novedades=NOVEDADES,
                            rutas=db.todos("SELECT * FROM ruta WHERE ciclo_id = %s ORDER BY id", (pe["ciclo_id"],)))
 

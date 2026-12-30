@@ -208,6 +208,20 @@ def test_qr_de_pago_en_factura_y_portal(app):
     assert publico.get("/portal/qr-pago").status_code == 200
 
 
+def test_buscar_lectura_por_medidor(app):
+    """Con parte del número del medidor aparece su predio y no los demás."""
+    from app import db
+    c = app.test_client()
+    entrar(c)
+    with app.app_context():
+        uno, otro = db.todos("""SELECT l.id, l.periodo_id, m.numero_serie FROM lectura l JOIN medidor m ON m.id = l.medidor_id
+                                JOIN periodo pe ON pe.id = l.periodo_id WHERE pe.estado = 'abierto' LIMIT 2""")
+    url = f"/lecturas/periodo/{uno['periodo_id']}"
+    html = c.get(url, query_string={"q": f" {uno['numero_serie'][1:]} "}).get_data(as_text=True)
+    assert f'id="l{uno["id"]}"' in html and f'id="l{otro["id"]}"' not in html
+    assert "No se encontró en este periodo" in c.get(url, query_string={"q": "no-existe"}).get_data(as_text=True)
+
+
 def test_prefacturacion_no_guarda_nada_y_exige_revision(app):
     """La pre-facturación simula sin guardar; el consumo de más se alerta y bloquea la liquidación hasta revisarlo."""
     from app import db

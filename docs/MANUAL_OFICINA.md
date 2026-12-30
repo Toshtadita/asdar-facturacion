@@ -13,7 +13,7 @@ En el celular, `ASDAR Lecturas`:
 3. No hay que enviar nada: con señal se envían solas. Sin señal quedan en el celular y salen al volver la conexión (en iPhone, al abrir la app).
    Si el PC de la oficina está apagado dicen **"en la nube"** y llegan solas cuando lo prendan. Al terminar, la app debe decir **0 sin enviar**.
 
-Si un celular falla: **Lecturas → periodo → Planilla en papel**, y luego se digitan en la misma pantalla.
+Si un celular falla: **Lecturas → periodo → Planilla en papel**, y luego se digitan en la misma pantalla. Con **Buscar medidor** se encuentra el predio: escribir la lectura, Enter, y queda listo para buscar el siguiente.
 
 ## 3. Revisar (crítica)
 

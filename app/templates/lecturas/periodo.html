@@ -24,6 +24,13 @@
   <div class="kpi bien"><div class="t">Aprobadas</div><div class="v">{{ resumen.aprobadas or 0 }}</div></div>
 </div>
 
+{# La casilla queda vacía después de buscar: se escribe el siguiente medidor sin borrar el anterior #}
+<form class="en-linea" style="margin-bottom:12px">
+  <div class="campo" style="flex:1;min-width:240px"><label for="q">Buscar medidor</label><input id="q" name="q" placeholder="Número de medidor, nombre, código o dirección" {{ 'autofocus' if not (q and editable and lecturas|length == 1 and lecturas[0].estado == 'pendiente') }}></div>
+  <button class="btn">Buscar</button>
+</form>
+{% if q %}<p>Resultados de <b>{{ q }}</b>: {{ lecturas|length }} · <a href="{{ url_for('.periodo', periodo_id=pe.id) }}">Ver todas</a></p>{% endif %}
+
 <div class="en-linea" style="justify-content:space-between;margin-bottom:6px">
   <div class="pestanas">
     {% for clave, nombre in [('todas','Todas'),('alertas','Por revisar'),('pendiente','Pendientes'),('registrada','Registradas'),('aprobada','Aprobadas')] %}
@@ -50,7 +57,7 @@
         <td colspan="2">
           <form method="post" action="{{ url_for('.registrar') }}" class="en-linea" style="flex-wrap:nowrap">
             {{ csrf() }}<input type="hidden" name="lectura_id" value="{{ l.id }}">
-            <input name="lectura_actual" type="number" min="0" value="{{ l.lectura_actual if l.lectura_actual is not none }}" style="width:90px" placeholder="m³">
+            <input name="lectura_actual" type="number" min="0" value="{{ l.lectura_actual if l.lectura_actual is not none }}" style="width:90px" placeholder="m³" {{ 'autofocus' if q and lecturas|length == 1 and l.estado == 'pendiente' }}>
             <select name="novedad" style="width:130px">{% for k, v in novedades.items() %}<option value="{{ k }}" {{ 'selected' if l.novedad == k }}>{{ v }}</option>{% endfor %}</select>
             <input type="hidden" name="aprobar" value="1">
             <button class="btn peq" title="Guardar y aprobar si no hay alerta">✓</button>
@@ -85,7 +92,7 @@
         {% endif %}
       </td>
     </tr>
-  {% else %}<tr><td colspan="11" class="vacio">No hay lecturas con este filtro.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="11" class="vacio">{{ 'No se encontró en este periodo. Pruebe con menos números o búsquelo en Medidores.' if q else 'No hay lecturas con este filtro.' }}</td></tr>{% endfor %}
   </tbody>
 </table>
 </div>
