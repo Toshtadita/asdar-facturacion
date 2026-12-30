@@ -78,11 +78,11 @@
 <div class="grid g2">
   <div class="tarjeta">
     <h3>Medidores (historial)</h3>
-    <table><thead><tr><th>Serie</th><th>Marca</th><th>Instalado</th><th>Retirado</th><th class="num">Lect. inicial</th></tr></thead><tbody>
+    <table><thead><tr><th>Serie</th><th>Marca</th><th>Instalado</th><th>Retirado</th><th class="num">Lect. inicial</th><th class="num">Lect. de retiro</th></tr></thead><tbody>
     {% for m in medidores %}
       <tr><td><b>{{ m.numero_serie }}</b> {% if not m.fecha_retiro %}<span class="etq verde">Activo</span>{% endif %}</td><td>{{ m.marca or '' }}</td>
-        <td>{{ m.fecha_instalacion|fecha }}</td><td>{{ m.fecha_retiro|fecha }}{% if m.motivo_retiro %}<div class="suave" style="font-size:.78rem">{{ m.motivo_retiro }}</div>{% endif %}</td><td class="num">{{ m.lectura_inicial }}</td></tr>
-    {% else %}<tr><td colspan="5" class="vacio">Sin medidor.</td></tr>{% endfor %}
+        <td>{{ m.fecha_instalacion|fecha }}</td><td>{{ m.fecha_retiro|fecha }}{% if m.motivo_retiro %}<div class="suave" style="font-size:.78rem">{{ m.motivo_retiro }}</div>{% endif %}</td><td class="num">{{ m.lectura_inicial }}</td><td class="num">{{ m.lectura_retiro if m.lectura_retiro is not none }}</td></tr>
+    {% else %}<tr><td colspan="6" class="vacio">Sin medidor.</td></tr>{% endfor %}
     </tbody></table>
     <details style="margin-top:12px"><summary>Cambiar / instalar medidor</summary>
       <form method="post" action="{{ url_for('.cambiar_medidor', predio_id=p.id) }}" style="margin-top:10px" data-confirmar="El medidor actual quedará retirado. ¿Continuar?">

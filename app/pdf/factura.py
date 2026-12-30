@@ -134,10 +134,22 @@ def _factura(c, f, P):
     y3 = y2 - h - 10
     hf = 44
     _caja(c, M, y3 - hf, ANCHO - 2 * M, hf, relleno=AZUL_CLARO)
+    lec = f.get("lectura") or {}
     columnas = [("ESTRATO", str(f["estrato"] or "-")),
                 ("LECTURA ANTERIOR", "-" if f["lectura_anterior"] is None else f"{miles(f['lectura_anterior'])} {M3}"),
                 ("LECTURA ACTUAL", "-" if f["lectura_actual"] is None else f"{miles(f['lectura_actual'])} {M3}"),
                 ("CONSUMO FACTURADO", f"{miles(f['consumo_m3'])} {M3}")]
+    # Mes en que se cambió el medidor: los dos por separado, para que el usuario vea que nada se sumó de más
+    cambio = f["metodo_consumo"] == "medido" and lec.get("lectura_retiro") is not None
+    detalles = []
+    if cambio:
+        viejo, nuevo = lec["consumo_retirado"], lec["consumo"] - lec["consumo_retirado"]
+        columnas[1] = ("MEDIDOR ANTERIOR", f"{miles(lec['lectura_retiro'] - viejo)} a {miles(lec['lectura_retiro'])}")
+        columnas[2] = ("MEDIDOR NUEVO", f"{miles(f['lectura_anterior'])} a {miles(f['lectura_actual'])}")
+        detalles = ["", f"N.° {lec['serie_retirado']} · retirado {lec['fecha_retiro']:%d/%m/%Y} · {miles(viejo)} {M3}",
+                    f"N.° {f['numero_medidor']} · {miles(nuevo)} {M3}",
+                    f"{miles(viejo)} + {miles(nuevo)}" + (f" − {lec['consumo_promedio_descontado']} ya cobrados por promedio"
+                                                         if lec["consumo_promedio_descontado"] else f" {M3}")]
     ancho_col = (ANCHO - 2 * M) / 4
     for i, (titulo, valor) in enumerate(columnas):
         cx = M + ancho_col * i + ancho_col / 2
@@ -146,15 +158,15 @@ def _factura(c, f, P):
         c.drawCentredString(cx, y3 - 15, titulo)
         c.setFillColor(HexNegro)
         c.setFont(FB, 13)
-        c.drawCentredString(cx, y3 - 33, valor)
+        c.drawCentredString(cx, y3 - (29 if cambio else 33), valor)
+        if cambio:
+            c.setFont(F, _ajustar(detalles[i], F, 7, ancho_col - 6))
+            c.drawCentredString(cx, y3 - 39, detalles[i])
     nota = None
-    lec = f.get("lectura") or {}
     if f["metodo_consumo"] != "medido":
         nota = METODO[f["metodo_consumo"]]
-    elif lec.get("consumo_promedio_descontado"):
+    elif lec.get("consumo_promedio_descontado") and not cambio:
         nota = (f"Medido {lec['consumo']} m³ − {lec['consumo_promedio_descontado']} m³ ya cobrados por promedio")
-    elif lec.get("consumo_retirado"):
-        nota = f"Incluye {lec['consumo_retirado']} m³ del medidor retirado"
     if nota:
         c.setFont(FI, 7)
         c.setFillColor(ROJO if f["metodo_consumo"] != "medido" else AZUL)

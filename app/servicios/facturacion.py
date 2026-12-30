@@ -303,8 +303,10 @@ def factura_completa(factura_id):
     # Aparte y no con LEFT JOIN: MariaDB calcularía el saldo de TODAS las facturas cada vez
     f.update(db.uno("SELECT saldo, pagado FROM v_factura_saldo WHERE id = %s", (factura_id,)) or {"saldo": 0, "pagado": 0})
     f["detalle"] = db.todos("SELECT * FROM factura_detalle WHERE factura_id = %s ORDER BY orden", (factura_id,))
-    f["lectura"] = db.uno("""SELECT consumo, consumo_promedio_descontado, consumo_retirado, lectura_retiro
-                             FROM lectura WHERE id = %s""", (f["lectura_id"],)) if f["lectura_id"] else None
+    f["lectura"] = db.uno("""SELECT l.consumo, l.consumo_promedio_descontado, l.consumo_retirado, l.lectura_retiro,
+                                    v.numero_serie AS serie_retirado, v.fecha_retiro
+                             FROM lectura l LEFT JOIN medidor v ON v.id = l.medidor_retirado_id
+                             WHERE l.id = %s""", (f["lectura_id"],)) if f["lectura_id"] else None
     f["ultimo_pago"] = db.uno(
         """SELECT fecha, valor FROM pago WHERE predio_id = %s AND estado = 'aplicado' AND fecha <= %s
            ORDER BY fecha DESC, id DESC LIMIT 1""", (f["predio_id"], f["fecha_emision"]))

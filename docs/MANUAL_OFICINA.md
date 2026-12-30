@@ -15,6 +15,12 @@ En el celular, `ASDAR Lecturas`:
 
 Si un celular falla: **Lecturas → periodo → Planilla en papel**, y luego se digitan en la misma pantalla. Con **Buscar medidor** se encuentra el predio: escribir la lectura, Enter, y queda listo para buscar el siguiente.
 
+### Si se cambia un medidor
+
+**Suscriptores → predio → Cambiar / instalar medidor.** Escribir **lo que marca el viejo al quitarlo** y lo que marca el nuevo al ponerlo (casi siempre 0). Tomar foto del viejo con el número y la lectura a la vista.
+
+Ese mes se cobra lo que faltaba del viejo más lo que marque el nuevo, y la factura muestra los dos por separado. Desde el mes siguiente solo sale el nuevo. Sirve igual si el cambio se hace con el mes abierto o entre un mes y otro. El viejo queda en el historial del predio con su lectura de retiro.
+
 ## 3. Revisar (crítica)
 
 **Lecturas → periodo → pestaña "Por revisar".**

@@ -11,7 +11,7 @@
   </div>
 </div>
 <div class="grid g4">
-  <div class="kpi"><div class="t">Consumo</div><div class="v">{{ f.consumo_m3 }} m³</div><div class="n">{{ f.metodo_consumo }} · {{ f.lectura_anterior or '—' }} → {{ f.lectura_actual or '—' }}</div></div>
+  <div class="kpi"><div class="t">Consumo</div><div class="v">{{ f.consumo_m3 }} m³</div><div class="n">{{ f.metodo_consumo }} · {{ f.lectura_anterior if f.lectura_anterior is not none else '—' }} → {{ f.lectura_actual if f.lectura_actual is not none else '—' }}{% if f.lectura and f.lectura.lectura_retiro is not none %}<br>Medidor anterior {{ f.lectura.serie_retirado }}: {{ f.lectura.lectura_retiro - f.lectura.consumo_retirado }} → {{ f.lectura.lectura_retiro }} ({{ f.lectura.consumo_retirado }} m³){% endif %}</div></div>
   <div class="kpi"><div class="t">Valor del mes</div><div class="v">{{ f.total_periodo|pesos }}</div></div>
   <div class="kpi"><div class="t">Total a pagar</div><div class="v">{{ f.total_a_pagar|pesos }}</div><div class="n">Incluye saldo anterior {{ f.saldo_anterior|pesos }}{% if f.abonos %} (debía {{ f.deuda_anterior|pesos }} y abonó {{ f.abonos|sum(attribute='aplicado')|pesos }}){% endif %}</div></div>
   <div class="kpi {{ 'bien' if f.saldo <= 0 else 'alerta' }}"><div class="t">Saldo de esta factura</div><div class="v">{{ f.saldo|pesos }}</div><div class="n">Vence {{ f.fecha_vencimiento|fecha }}</div></div>

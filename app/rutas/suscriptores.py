@@ -7,6 +7,7 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 from .. import db
 from ..servicios import ErrorNegocio
 from ..servicios.general import auditar, usuario_id
+from ..servicios.lecturas import lectura_de_partida
 from ..servicios.medidores import anular_financiacion, crear_financiacion, financiaciones_predio
 from ..servicios.pagos import deuda_predio, saldo_a_favor
 from ..core.numeros import leer_pesos
@@ -213,9 +214,11 @@ def cambiar_medidor(predio_id):
     retiro = entero(f.get("lectura_retiro"))
     if retiro is None and abierta and abierta["medidor_id"] == (viejo or {}).get("id"):
         retiro = abierta["lectura_actual"]
-    if abierta and viejo and retiro is not None and retiro < abierta["lectura_anterior"]:
-        raise ErrorNegocio(f"La lectura de retiro ({retiro}) es menor que la lectura anterior "
-                           f"({abierta['lectura_anterior']}) del medidor viejo.")
+    if viejo:
+        anterior = abierta["lectura_anterior"] if abierta else lectura_de_partida(predio_id, viejo)
+        if retiro is not None and retiro < anterior:
+            raise ErrorNegocio(f"La lectura de retiro ({retiro}) es menor que la lectura anterior "
+                               f"({anterior}) del medidor viejo.")
     try:
         with db.transaccion():
             if viejo:
@@ -243,10 +246,11 @@ def cambiar_medidor(predio_id):
         if not viejo:
             _incorporar_a_periodos_abiertos()
         extra = ""
-        if abierta and viejo:
-            extra = (f" Este mes se cobrarán {retiro - abierta['lectura_anterior']} m³ del medidor viejo más lo que marque "
+        if viejo:
+            mes = "Este mes" if abierta else "El próximo mes"
+            extra = (f" {mes} se cobrarán {retiro - anterior} m³ del medidor viejo más lo que marque "
                      "el nuevo." if retiro is not None else
-                     " No se escribió la lectura de retiro: este mes solo se cobrará lo que marque el medidor nuevo.")
+                     f" No se escribió la lectura de retiro: {mes.lower()} solo se cobrará lo que marque el medidor nuevo.")
         flash("Medidor instalado. El anterior quedó en el historial." + extra
               + (f" Se cobrará en {f['financiar_cuotas']} cuotas." if financiado else ""), "ok")
     except pymysql.err.IntegrityError as e:

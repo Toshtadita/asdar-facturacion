@@ -55,6 +55,9 @@ def consumo_a_cobrar(l):
     """(m³ a cobrar, m³ descontados por promedio ya cobrado) para una lectura con consumo medido."""
     medido = int(l["consumo"])
     ya_cobrado = promedio_ya_cobrado(l)
+    if l["medidor_retirado_id"]:  # el medidor viejo también pudo tener meses cobrados por promedio
+        ya_cobrado += min(promedio_ya_cobrado({"medidor_id": l["medidor_retirado_id"], "periodo": l["periodo"]}),
+                          int(l["consumo_retirado"]))
     descontado = min(ya_cobrado, medido)
     return medido - descontado, descontado
 
@@ -142,8 +145,26 @@ def abrir_periodo(ciclo_id, periodo, fecha_lectura):
             db.ejecutar_varios(
                 """INSERT INTO lectura (periodo_id, predio_id, medidor_id, lectura_anterior)
                    VALUES (%s, %s, %s, %s)""", filas)
+        _traer_consumo_medidor_viejo(periodo_id)
         auditar("abrir_periodo", f"Periodo {periodo} ciclo {ciclo_id}: {len(filas)} lecturas")
     return periodo_id, len(filas)
+
+
+def _traer_consumo_medidor_viejo(periodo_id):
+    """Si el medidor se cambió después de liquidar un mes y antes de abrir el siguiente, lo que marcó el viejo
+    desde su última lectura se cobra en el mes que se abre. Solo si el nuevo aún no tiene ninguna otra lectura."""
+    # shortcut: solo el último medidor retirado; sumar varios si algún día cambian dos entre un mes y otro
+    for x in db.todos(
+            """SELECT l.id AS lectura_id, v.id, v.lectura_inicial, v.lectura_retiro, l.predio_id
+               FROM lectura l
+               JOIN medidor v ON v.id = (SELECT MAX(m.id) FROM medidor m WHERE m.predio_id = l.predio_id
+                                         AND m.fecha_retiro IS NOT NULL)
+               WHERE l.periodo_id = %s AND v.lectura_retiro IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM lectura o WHERE o.medidor_id = l.medidor_id AND o.id <> l.id)
+                 AND NOT EXISTS (SELECT 1 FROM lectura o WHERE o.medidor_retirado_id = v.id)""", (periodo_id,)):
+        consumo = max(int(x["lectura_retiro"]) - lectura_de_partida(x["predio_id"], x), 0)
+        db.ejecutar("UPDATE lectura SET medidor_retirado_id = %s, lectura_retiro = %s, consumo_retirado = %s WHERE id = %s",
+                    (x["id"], x["lectura_retiro"], consumo, x["lectura_id"]))
 
 
 def recalcular_lectura(lectura_id, motivo):
