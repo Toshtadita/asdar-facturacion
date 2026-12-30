@@ -8,9 +8,10 @@
 
 En el celular, `ASDAR Lecturas`:
 
-1. **Descargar ruta** (con señal).
+1. Entrar con señal: la ruta se descarga y se actualiza sola. La primera vez, y al abrir el mes, el PC de la oficina debe estar prendido.
 2. Tocar cada predio, escribir la lectura y, si hay alerta, **tomar foto**. Si no se pudo leer, elegir la novedad (predio cerrado, sin acceso…).
-3. **Enviar lecturas** cuando haya señal. Si no hay señal, quedan guardadas en el celular y se envían solas al volver la conexión.
+3. No hay que enviar nada: con señal se envían solas. Sin señal quedan en el celular y salen al volver la conexión (en iPhone, al abrir la app).
+   Si el PC de la oficina está apagado dicen **"en la nube"** y llegan solas cuando lo prendan. Al terminar, la app debe decir **0 sin enviar**.
 
 Si un celular falla: **Lecturas → periodo → Planilla en papel**, y luego se digitan en la misma pantalla.
 

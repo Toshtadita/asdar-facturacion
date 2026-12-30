@@ -1,0 +1,9 @@
+{
+  "name": "asdar-buzon",
+  "main": "buzon.mjs",
+  "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "lecturas.acueducto-asdar.com/api/*", "zone_name": "acueducto-asdar.com" }],
+  "triggers": { "crons": ["*/2 * * * *"] },
+  "vars": { "OFICINA": "https://lecturas.acueducto-asdar.com" },
+  "kv_namespaces": [{ "binding": "BUZON" }]
+}

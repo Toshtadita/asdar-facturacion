@@ -3,45 +3,13 @@
  * Cómo funciona:
  *  1. Con internet: el lector entra y descarga su ruta (se guarda en el celular, en IndexedDB).
  *  2. Sin internet: toma lecturas, fotos y GPS; todo queda guardado en el celular.
- *  3. Cuando vuelve la señal: "Enviar lecturas" las sube al sistema de la oficina.
+ *  3. Cuando hay señal se envían solas. Si el PC de la oficina está apagado, quedan en el buzón de la nube
+ *     (nube/buzon.mjs), que las entrega cuando lo prendan.
  */
 'use strict';
 
-const API = '/api';
 const $ = (id) => document.getElementById(id);
 let estado = { lecturas: [], ajustes: { factor_consumo_alto: 2, consumo_minimo_alerta: 10 }, periodo: null, actual: null, foto: null, gps: null };
-
-// ---------- Base de datos local (IndexedDB) ----------
-const BD = {
-  abrir() {
-    return new Promise((ok, mal) => {
-      const r = indexedDB.open('asdar-lecturas', 1);
-      r.onupgradeneeded = () => {
-        const db = r.result;
-        db.createObjectStore('lecturas', { keyPath: 'id' });
-        db.createObjectStore('config');
-      };
-      r.onsuccess = () => ok(r.result);
-      r.onerror = () => mal(r.error);
-    });
-  },
-  async tx(tienda, modo, fn) {
-    const db = await this.abrir();
-    return new Promise((ok, mal) => {
-      const t = db.transaction(tienda, modo);
-      const res = fn(t.objectStore(tienda));
-      t.oncomplete = () => ok(res instanceof IDBRequest ? res.result : res);
-      t.onerror = () => mal(t.error);
-    });
-  },
-  todas() { return this.tx('lecturas', 'readonly', (s) => s.getAll()); },
-  guardar(l) { return this.tx('lecturas', 'readwrite', (s) => s.put(l)); },
-  async reemplazar(lista) {
-    return this.tx('lecturas', 'readwrite', (s) => { s.clear(); lista.forEach((l) => s.put(l)); });
-  },
-  leer(k) { return this.tx('config', 'readonly', (s) => s.get(k)); },
-  escribir(k, v) { return this.tx('config', 'readwrite', (s) => s.put(v, k)); },
-};
 
 // ---------- Utilidades ----------
 function aviso(texto, ms = 2600) {
@@ -99,15 +67,13 @@ async function entrar() {
 }
 
 // ---------- Descargar ruta ----------
-async function descargar() {
+async function descargar(solo = false) {  // solo = la app actualiza por su cuenta, sin preguntar
+  const r = await llamar('/ruta');
+  if (solo && $('v-lista').hidden) return;  // el lector abrió un predio mientras tanto: no se le mueve nada
   const locales = await BD.todas();
   const pendientes = locales.filter((l) => l.pendiente);
   const borradores = Object.fromEntries(locales.filter((l) => l.borrador).map((l) => [l.id, l.borrador]));
-  const aMedias = Object.keys(borradores).length;
-  if ((pendientes.length || aMedias) && !confirm(`Tiene ${pendientes.length} lecturas sin enviar`
-      + (aMedias ? ` y ${aMedias} a medias` : '') + '. No se borra nada: se conservan. ¿Descargar la ruta de nuevo?')) return;
-  const r = await llamar('/ruta');
-  if (!r.periodo) { aviso(r.mensaje || 'No hay periodo abierto', 4000); }
+  if (!r.periodo && !solo) { aviso(r.mensaje || 'No hay periodo abierto', 4000); }
   const porId = Object.fromEntries(pendientes.map((l) => [l.id, l]));
   const nuevas = (r.lecturas || []).map((l) => {
     const n = porId[l.id] ? { ...l, ...porId[l.id], pendiente: true } : l;
@@ -120,12 +86,12 @@ async function descargar() {
   const ids = new Set(nuevas.map((l) => l.id));
   const huerfanas = locales.filter((l) => (l.pendiente || l.borrador) && !ids.has(l.id)).map((l) => ({ ...l, fuera_de_ruta: true }));
   await BD.reemplazar([...nuevas, ...huerfanas]);
-  if (huerfanas.length) aviso(`Ojo: ${huerfanas.length} lecturas sin enviar o a medias ya no están en su ruta. Se guardaron; envíelas o avise a la oficina.`, 6000);
+  if (huerfanas.length && !solo) aviso(`Ojo: ${huerfanas.length} lecturas sin enviar o a medias ya no están en su ruta. Se guardaron; envíelas o avise a la oficina.`, 6000);
   await BD.escribir('periodo', r.periodo);
   await BD.escribir('ajustes', r.ajustes || {});
   await BD.escribir('descargado', r.descargado);
   await BD.escribir('usuario', r.usuario || null);
-  if (!huerfanas.length) aviso(`Ruta descargada: ${nuevas.length} predios`);
+  if (!huerfanas.length && !solo) aviso(`Ruta descargada: ${nuevas.length} predios`);
 }
 
 // ---------- Lista ----------
@@ -154,7 +120,9 @@ function pintarLista() {
   const ruta = $('f-ruta').value, filtro = $('f-estado').value, q = $('f-buscar').value.trim().toLowerCase();
   const total = estado.lecturas.length, hechas = estado.lecturas.filter(hecha).length;
   $('r-total').textContent = total; $('r-hechas').textContent = hechas;
-  $('r-pend').textContent = estado.lecturas.filter((l) => l.pendiente).length;
+  $('r-pend').textContent = estado.lecturas.filter((l) => l.pendiente && !l.en_nube).length;
+  const nube = estado.lecturas.filter((l) => l.en_nube).length;
+  $('r-nube').textContent = nube ? ` · ${nube} en la nube, esperando el PC de la oficina` : '';
   const medias = estado.lecturas.filter((l) => l.borrador && !l.pendiente).length;
   $('r-medias').hidden = !medias; $('r-medias').textContent = medias ? `${medias} a medias (abiertas y sin guardar)` : '';
   $('r-barra').style.width = total ? (100 * hechas / total) + '%' : '0';
@@ -165,7 +133,7 @@ function pintarLista() {
   $('lista').innerHTML = items.map((l) => {
     let est = '<span class="pend">Falta</span>';
     if (l.borrador && !l.pendiente) est = `<span class="pend">${l.borrador.lectura_actual || '—'}<br>a medias</span>`;
-    else if (l.pendiente) est = `<span class="${l.alerta_local || l.fuera_de_ruta ? 'alerta' : 'pend'}">${l.lectura_actual ?? '—'}<br>${l.fuera_de_ruta ? 'fuera de su ruta' : 'sin enviar'}</span>`;
+    else if (l.pendiente) est = `<span class="${l.alerta_local || l.fuera_de_ruta ? 'alerta' : 'pend'}">${l.lectura_actual ?? '—'}<br>${l.en_nube ? 'en la nube' : l.fuera_de_ruta ? 'fuera de su ruta' : 'sin enviar'}</span>`;
     else if (l.estado === 'aprobada') est = `<span class="ok">✓ ${l.lectura_actual ?? '—'}<br>aprobada</span>`;
     else if (l.estado !== 'pendiente') est = `<span class="ok">✓ ${l.lectura_actual ?? '—'}${l.correcciones ? '<br>corregida' : ''}</span>`;
     return `<li data-id="${l.id}"><span class="orden">${l.orden_ruta}</span>
@@ -295,7 +263,7 @@ async function guardar() {
   Object.assign(l, {
     lectura_actual: actual, novedad, observacion: $('d-obs').value.trim(), foto: estado.foto,
     latitud: estado.gps?.lat ?? l.latitud ?? null, longitud: estado.gps?.lng ?? l.longitud ?? null,
-    tomada_en: new Date().toISOString(), pendiente: true, alerta_local: alerta,
+    tomada_en: new Date().toISOString(), pendiente: true, en_nube: false, alerta_local: alerta,
     editar: corrigiendo || false, motivo_correccion: corrigiendo ? motivo : null,
   });
   clearTimeout(tBorrador); delete l.borrador;
@@ -315,42 +283,56 @@ async function guardar() {
   const siguiente = hacia(sentido) || hacia(-sentido);
   if (siguiente) abrir(siguiente.id); else { pintarLista(); mostrar('v-lista'); }
   if (alerta && !estado.foto && actual !== null) aviso('Guardada. Tenía alerta: si puede, vuelva a abrirla y tome una foto (no es obligatoria).', 5000);
-  if (navigator.onLine) enviar(true);
+  if (navigator.onLine) enviar(true); else enviarLuego();
 }
 
 // ---------- Enviar ----------
 let enviando = false;
-async function enviar(silencioso = false) {
+async function enviar(silencioso = false, conNube = !silencioso) {
   if (enviando) return;
-  const pendientes = estado.lecturas.filter((l) => l.pendiente);
+  const pendientes = estado.lecturas.filter((l) => l.pendiente && (conNube || !l.en_nube));
   if (!pendientes.length) { if (!silencioso) aviso('No hay lecturas por enviar'); return; }
-  if (!navigator.onLine) { if (!silencioso) aviso('Sin conexión. Se enviarán cuando haya señal.'); return; }
+  if (!navigator.onLine) { enviarLuego(); if (!silencioso) aviso('Sin conexión. Se enviarán cuando haya señal.'); return; }
   enviando = true; $('b-enviar').disabled = true;
-  let ok = 0, fallas = [];
+  let ok = 0, nube = 0, fallas = [];
   try {
-    for (let i = 0; i < pendientes.length; i += 10) { // de a 10 para no enviar paquetes muy pesados
-      const lote = pendientes.slice(i, i + 10).map((l) => ({
-        id: l.id, lectura_actual: l.lectura_actual, novedad: l.novedad, observacion: l.observacion,
-        foto: l.foto, latitud: l.latitud, longitud: l.longitud, tomada_en: l.tomada_en,
-        motivo_correccion: l.editar ? l.motivo_correccion : null,
-      }));
-      const r = await llamar('/lecturas', { method: 'POST', body: JSON.stringify({ lecturas: lote }) });
-      for (const res of r.resultados) {
-        const l = estado.lecturas.find((x) => x.id === res.id);
-        if (res.ok) {
-          ok++;
-          Object.assign(l, { pendiente: false, estado: 'registrada', foto: null, lector_id: l.lector_id || estado.usuario?.id,
-                             correcciones: (l.correcciones || 0) + (l.editar ? 1 : 0), editar: false });
-          await BD.guardar(l);
-        }
-        else fallas.push(`${l?.codigo}: ${res.error}`);
-      }
+    const token = await BD.leer('token');
+    for (const l of pendientes) { // de a una: así cada una se puede guardar por separado en la nube
+      const tomada = l.tomada_en;
+      const res = await enviarUna(l, token);
+      if (l.tomada_en !== tomada) continue; // la corrigió mientras se enviaba: queda pendiente la nueva
+      marcarEnviada(l, res, estado.usuario?.id);
+      if (res.en_nube) nube++; else if (res.ok) ok++; else fallas.push(`${l.codigo}: ${res.error}`);
+      await BD.guardar(l);
     }
-    if (!silencioso || fallas.length) aviso(`Enviadas ${ok} lecturas` + (fallas.length ? `. No se pudieron enviar ${fallas.length}: ${fallas[0]}` : ' ✓'), 5000);
+    if (!silencioso || fallas.length) aviso([ok && `Enviadas ${ok} lecturas ✓`, nube && `${nube} guardadas en la nube: llegan solas cuando prendan el PC de la oficina ✓`,
+      fallas.length && `No se pudieron enviar ${fallas.length}: ${fallas[0]}`].filter(Boolean).join('. '), 5000);
   } catch (e) {
     if (e.sesion) { aviso('Su sesión venció. Entre de nuevo (las lecturas siguen guardadas).', 5000); mostrar('v-login'); }
-    else if (!silencioso) aviso('No se pudo enviar: ' + e.message, 4000);
+    else { enviarLuego(); if (!silencioso) aviso('No se pudo enviar: ' + e.message, 4000); }
   } finally { enviando = false; $('b-enviar').disabled = false; pintarLista(); }
+}
+
+// Pide al celular que las envíe al volver la señal aunque la app esté cerrada (Android; en iPhone, al abrirla)
+function enviarLuego() {
+  navigator.serviceWorker?.ready.then((r) => r.sync?.register('enviar-lecturas')).catch(() => {});
+}
+
+// Sin tocar ningún botón: envía lo pendiente, trae la ruta al día y confirma lo que estaba en la nube
+let sincronizando = false;
+async function sincronizar() {
+  if (sincronizando || enviando || !navigator.onLine || $('v-lista').hidden) { if (!$('v-detalle').hidden) enviar(true); return; }
+  sincronizando = true;
+  try {
+    await enviar(true);
+    if ($('v-lista').hidden) return;
+    await descargar(true);
+    if ($('v-lista').hidden) return;
+    await iniciarLista();
+    await enviar(true, true); // la oficina respondió: confirma también las que estaban en la nube
+  } catch (e) {
+    if (e.sesion) { aviso('Su sesión venció. Entre de nuevo (las lecturas siguen guardadas).', 5000); mostrar('v-login'); }
+  } finally { sincronizando = false; }
 }
 
 // ---------- Eventos ----------
@@ -378,7 +360,9 @@ $('b-salir').onclick = async (e) => {
   if (estado.lecturas.some((l) => l.pendiente) && !confirm('Hay lecturas sin enviar. Si cierra sesión seguirán guardadas, pero envíelas pronto. ¿Salir?')) return;
   await BD.escribir('token', null); mostrar('v-login');
 };
-window.addEventListener('online', () => { actualizarRed(); enviar(true); });
+window.addEventListener('online', () => { actualizarRed(); sincronizar(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar(); });
+setInterval(sincronizar, 5 * 60 * 1000);
 window.addEventListener('offline', actualizarRed);
 
 // ---------- Arranque ----------
@@ -386,5 +370,5 @@ window.addEventListener('offline', actualizarRed);
   actualizarRed();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
   const token = await BD.leer('token');
-  if (token) await iniciarLista(); else mostrar('v-login');
+  if (token) { await iniciarLista(); sincronizar(); } else mostrar('v-login');
 })();

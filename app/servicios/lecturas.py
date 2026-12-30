@@ -198,6 +198,11 @@ def registrar_lectura(lectura_id, lectura_actual, novedad="ninguna", observacion
                   FROM lectura l JOIN periodo pe ON pe.id = l.periodo_id WHERE l.id = %s""", (lectura_id,))
     if not l:
         raise ErrorNegocio("La lectura no existe.")
+    if (origen == "app" and (l["estado"] == "aprobada" or l["estado_periodo"] != "abierto") and l["estado"] != "pendiente"
+            and l["lectura_actual"] == (int(lectura_actual) if lectura_actual is not None else None)
+            and l["novedad"] == (novedad or "ninguna") and (l["observacion"] or None) == (observacion or None)
+            and (l["foto"] or not foto)):
+        return l["consumo"], l["alerta"]  # la entregó la nube y ya se aprobó: el celular solo está confirmando
     if l["estado_periodo"] != "abierto":
         raise ErrorNegocio("El periodo ya fue liquidado; la lectura no se puede cambiar.")
     if l["estado"] == "aprobada":

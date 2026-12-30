@@ -63,40 +63,22 @@ logo o el QR en la demo no toca los de la oficina.
 El dominio `acueducto-asdar.com` ya está en Cloudflare. El túnel publica **solo** la app de lecturas, la API y el portal: las pantallas de la oficina **no** quedan en internet.
 
 1. Descargue `cloudflared` para Windows: <https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/>
-2. En una terminal como administrador:
+   (o `winget install --id Cloudflare.cloudflared`)
+2. En <https://dash.cloudflare.com> → **Tunnels** → **Crear túnel**, nombre `asdar`, Windows. Copie el comando
+   `cloudflared.exe service install eyJ...` y péguelo en el PC de la oficina, en PowerShell como administrador.
+   Lleva una clave: no lo comparta. Queda como servicio y arranca con Windows.
+3. En el túnel → **Rutas** → **Agregar ruta** → **Aplicación publicada**: subdominio `lecturas`, dominio
+   `acueducto-asdar.com`, servicio `http://127.0.0.1:8000`. Para el portal, otra igual con subdominio `app`.
+   El programa bloquea las pantallas de la oficina a quien entre por internet.
+4. Publique el **buzón de la nube** (una sola vez, y cada vez que cambie la carpeta `nube`), desde un PC con Node:
 
 ```powershell
-cloudflared tunnel login                      # abre el navegador: elija acueducto-asdar.com
-cloudflared tunnel create asdar
-cloudflared tunnel route dns asdar lecturas.acueducto-asdar.com
-cloudflared tunnel route dns asdar app.acueducto-asdar.com
+npx wrangler@latest deploy --config nube/wrangler.jsonc
 ```
 
-3. Cree `C:\Users\<usuario>\.cloudflared\config.yml` (el número del túnel lo muestra el comando `create`):
-
-```yaml
-tunnel: asdar
-credentials-file: C:\Users\<usuario>\.cloudflared\<ID-DEL-TUNEL>.json
-
-ingress:
-  # Solo estas rutas salen a internet
-  - hostname: lecturas.acueducto-asdar.com
-    path: ^/(app-lecturas|api|static)(/.*)?$
-    service: http://localhost:8000
-  - hostname: app.acueducto-asdar.com
-    path: ^/(portal|static)(/.*)?$
-    service: http://localhost:8000
-  # Todo lo demás (pantallas de la oficina) queda bloqueado
-  - service: http_status:404
-```
-
-4. Instálelo como servicio para que arranque con Windows:
-
-```powershell
-cloudflared service install
-```
-
+   Abre el navegador para entrar a Cloudflare. Con el buzón, si el PC de la oficina está apagado cuando un lector
+   guarda una lectura, queda en la nube y se entrega sola a los pocos minutos de prenderlo.
 5. En el celular de cada lector abra `https://lecturas.acueducto-asdar.com/app-lecturas/`, entre con su usuario y elija **"Agregar a pantalla de inicio"**.
 6. En la página web agregue el botón "Consultar mi factura" → `https://app.acueducto-asdar.com/portal/`.
 
-> Sin internet en la oficina, los lectores igual pueden trabajar: descargan la ruta cuando hay señal, leen sin señal y envían después.
+> Sin internet en la oficina, los lectores igual pueden trabajar: descargan la ruta cuando hay señal, leen sin señal y las lecturas llegan solas después.
